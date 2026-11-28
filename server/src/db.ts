@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Shop, ShopCategory, Transaction, TxnStatus } from "./engine/types.js";
 import { now } from "./time.js";
+import { phoneComparison, phoneLookup, phoneMatchOperator, piiEnabled, protect, protectPhone, reveal, revealPhone } from "./privacy.js";
 
 let db: DatabaseSync;
 
@@ -71,7 +72,34 @@ export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): Dat
   `);
   const callColumns = db.prepare("PRAGMA table_info(calls)").all() as Array<{ name: string }>;
   if (!callColumns.some((column) => column.name === "txn_id")) db.exec("ALTER TABLE calls ADD COLUMN txn_id TEXT");
+  if (piiEnabled) migratePrivateColumns();
   return db;
+}
+
+function migratePrivateColumns(): void {
+  const columns: Record<string, string[]> = {
+    shops: ["owner_phone"], transactions: ["payer_phone"], calls: ["caller_phone"],
+    cases: ["caller_phone", "summary_line1", "summary_line2"], turns: ["text"],
+    sms_log: ["to_phone", "body"], arrival_followups: ["payer_phone"],
+    owner_otps: ["phone"], owner_sessions: ["phone"], refund_audit: ["actor_phone"],
+  };
+  const phoneColumns = new Set(["owner_phone", "payer_phone", "caller_phone", "to_phone", "phone", "actor_phone"]);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const [table, fields] of Object.entries(columns)) {
+      const rows = db.prepare(`SELECT rowid, ${fields.join(", ")} FROM ${table}`).all() as any[];
+      for (const row of rows) {
+        const updates: Array<[string, string]> = [];
+        for (const field of fields) {
+          const value = row[field];
+          if (typeof value !== "string" || value.startsWith("enc1:") || value.startsWith("phone1:")) continue;
+          updates.push([field, phoneColumns.has(field) ? protectPhone(value) : protect(value)]);
+        }
+        if (updates.length) db.prepare(`UPDATE ${table} SET ${updates.map(([field]) => `${field}=?`).join(", ")} WHERE rowid=?`).run(...updates.map(([, value]) => value), row.rowid);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
 
 export function getDb(): DatabaseSync {
@@ -86,7 +114,7 @@ export function upsertShop(s: Shop): void {
     .prepare(`INSERT INTO shops (id, name, category, aliases, owner_phone) VALUES (?, ?, ?, ?, ?)
               ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category,
               aliases=excluded.aliases, owner_phone=excluded.owner_phone`)
-    .run(s.id, s.name, s.category, JSON.stringify(s.aliases), s.ownerPhone);
+    .run(s.id, s.name, s.category, JSON.stringify(s.aliases), s.ownerPhone ? protectPhone(s.ownerPhone) : null);
 }
 
 export function listShops(): Shop[] {
@@ -95,7 +123,7 @@ export function listShops(): Shop[] {
     name: r.name,
     category: r.category as ShopCategory,
     aliases: JSON.parse(r.aliases),
-    ownerPhone: r.owner_phone,
+    ownerPhone: r.owner_phone ? revealPhone(r.owner_phone) : null,
   }));
 }
 
@@ -104,7 +132,7 @@ export function listShops(): Shop[] {
 function rowToTxn(r: any): Transaction {
   return {
     id: r.id,
-    payerPhone: r.payer_phone,
+    payerPhone: revealPhone(r.payer_phone),
     amount: r.amount,
     shopId: r.shop_id,
     shopName: r.shop_name,
@@ -126,7 +154,7 @@ export function insertTxn(t: Omit<Transaction, "shopName" | "shopCategory">): vo
     .prepare(`INSERT OR REPLACE INTO transactions
       (id, payer_phone, amount, shop_id, paid_at, status, reversal_deadline, gateway_payment_id, utr, followed_up_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(t.id, t.payerPhone, t.amount, t.shopId, t.paidAt, t.status, t.reversalDeadline, t.gatewayPaymentId, t.utr, t.followedUpAt);
+    .run(t.id, protectPhone(t.payerPhone), t.amount, t.shopId, t.paidAt, t.status, t.reversalDeadline, t.gatewayPaymentId, t.utr, t.followedUpAt);
 }
 
 export function getTxn(id: string): Transaction | null {
@@ -135,7 +163,7 @@ export function getTxn(id: string): Transaction | null {
 }
 
 export function recentTxns(phone: string, sinceMs: number): Transaction[] {
-  return (getDb().prepare(`${TXN_SELECT} WHERE t.payer_phone = ? AND t.paid_at >= ? ORDER BY t.paid_at DESC`).all(phone, sinceMs) as any[]).map(rowToTxn);
+  return (getDb().prepare(`${TXN_SELECT} WHERE t.payer_phone ${phoneMatchOperator} ? AND t.paid_at >= ? ORDER BY t.paid_at DESC`).all(phoneLookup(phone), sinceMs) as any[]).map(rowToTxn);
 }
 
 export function allTxns(): Transaction[] {
@@ -161,7 +189,7 @@ export function overdueTxns(): Transaction[] {
 
 export function createCall(channel: "web" | "phone", callerPhone: string): string {
   const id = randomUUID();
-  getDb().prepare(`INSERT INTO calls (id, channel, caller_phone, started_at) VALUES (?, ?, ?, ?)`).run(id, channel, callerPhone, now());
+  getDb().prepare(`INSERT INTO calls (id, channel, caller_phone, started_at) VALUES (?, ?, ?, ?)`).run(id, channel, protectPhone(callerPhone), now());
   return id;
 }
 
@@ -177,11 +205,11 @@ export function updateCall(id: string, f: { language?: string; answeredAt?: numb
 
 /** Text MUST already be redacted. sensitive.ts is the only way in. */
 export function logTurn(callId: string, role: "caller" | "bot", text: string, confidence?: number): void {
-  getDb().prepare(`INSERT INTO turns (call_id, role, text, confidence, created_at) VALUES (?, ?, ?, ?, ?)`).run(callId, role, text, confidence ?? null, now());
+  getDb().prepare(`INSERT INTO turns (call_id, role, text, confidence, created_at) VALUES (?, ?, ?, ?, ?)`).run(callId, role, protect(text), confidence ?? null, now());
 }
 
 export function callTurns(callId: string): { role: string; text: string; confidence: number | null }[] {
-  return getDb().prepare(`SELECT role, text, confidence FROM turns WHERE call_id = ? ORDER BY id`).all(callId) as any[];
+  return (getDb().prepare(`SELECT role, text, confidence FROM turns WHERE call_id = ? ORDER BY id`).all(callId) as any[]).map((row) => ({ ...row, text: reveal(row.text) }));
 }
 
 export function metrics() {
@@ -193,7 +221,7 @@ export function metrics() {
       FROM calls`).get() as any;
   const duplicateRisk = d.prepare(`SELECT COUNT(*) AS n FROM calls c JOIN transactions t ON t.id = c.txn_id
     WHERE c.answered_at IS NOT NULL AND t.status = 'DEBITED_NOT_RECEIVED'
-      AND NOT EXISTS (SELECT 1 FROM transactions other WHERE other.payer_phone=t.payer_phone
+      AND NOT EXISTS (SELECT 1 FROM transactions other WHERE ${phoneComparison}
         AND other.shop_id=t.shop_id AND other.amount=t.amount AND other.id<>t.id
         AND other.paid_at BETWEEN c.answered_at AND c.answered_at + 1800000)`).get() as any;
   const followups = d.prepare(`SELECT COUNT(*) AS sent,
@@ -215,15 +243,15 @@ export function metrics() {
 }
 
 export function scheduleArrivalFollowup(txnId: string, payerPhone: string, answeredAt: number): void {
-  getDb().prepare(`INSERT OR IGNORE INTO arrival_followups (txn_id, payer_phone, due_at) VALUES (?, ?, ?)`).run(txnId, payerPhone, answeredAt + 7 * 86400000);
+  getDb().prepare(`INSERT OR IGNORE INTO arrival_followups (txn_id, payer_phone, due_at) VALUES (?, ?, ?)`).run(txnId, protectPhone(payerPhone), answeredAt + 7 * 86400000);
 }
 export function dueArrivalFollowups(): Array<{ txn_id: string; payer_phone: string }> {
-  return getDb().prepare(`SELECT txn_id, payer_phone FROM arrival_followups WHERE sent_at IS NULL AND due_at <= ?`).all(now()) as any;
+  return (getDb().prepare(`SELECT txn_id, payer_phone FROM arrival_followups WHERE sent_at IS NULL AND due_at <= ?`).all(now()) as any[]).map((row) => ({ ...row, payer_phone: revealPhone(row.payer_phone) }));
 }
 export function markArrivalFollowupSent(txnId: string): void { getDb().prepare(`UPDATE arrival_followups SET sent_at=? WHERE txn_id=?`).run(now(), txnId); }
 export function recordArrivalReply(phone: string, arrived: boolean): string | null {
-  const row = getDb().prepare(`SELECT txn_id FROM arrival_followups WHERE payer_phone=? AND sent_at IS NOT NULL
-    AND confirmed_at IS NULL ORDER BY sent_at DESC LIMIT 1`).get(phone) as any;
+  const row = getDb().prepare(`SELECT txn_id FROM arrival_followups WHERE payer_phone ${phoneMatchOperator} ? AND sent_at IS NOT NULL
+    AND confirmed_at IS NULL ORDER BY sent_at DESC LIMIT 1`).get(phoneLookup(phone)) as any;
   if (!row) return null;
   getDb().prepare(`UPDATE arrival_followups SET arrived=?, confirmed_at=? WHERE txn_id=?`).run(arrived ? 1 : 0, now(), row.txn_id);
   return row.txn_id;
@@ -261,7 +289,7 @@ export function createCase(c: Omit<CaseRow, "id" | "createdAt" | "resolvedAt" | 
   const id = `C-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
   d.prepare(`INSERT INTO cases (id, txn_id, call_id, kind, status, amount, caller_phone, language, summary_line1, summary_line2, created_at)
              VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?)`)
-    .run(id, c.txnId, c.callId, c.kind, c.amount, c.callerPhone, c.language, c.summaryLine1, c.summaryLine2, now());
+    .run(id, c.txnId, c.callId, c.kind, c.amount, protectPhone(c.callerPhone), c.language, protect(c.summaryLine1), protect(c.summaryLine2), now());
   return getCase(id)!;
 }
 
@@ -273,10 +301,10 @@ function rowToCase(r: any): CaseRow {
     kind: r.kind,
     status: r.status,
     amount: r.amount,
-    callerPhone: r.caller_phone,
+    callerPhone: revealPhone(r.caller_phone),
     language: r.language,
-    summaryLine1: r.summary_line1,
-    summaryLine2: r.summary_line2,
+    summaryLine1: reveal(r.summary_line1),
+    summaryLine2: reveal(r.summary_line2),
     createdAt: r.created_at,
     resolvedAt: r.resolved_at,
     shopName: r.shop_name ?? null,
@@ -298,37 +326,37 @@ export function listCases(): CaseRow[] {
 
 export function listCasesForOwner(phone: string): CaseRow[] {
   return (getDb().prepare(`${CASE_SELECT} JOIN shops owned ON owned.id = t.shop_id
-    WHERE owned.owner_phone = ? ORDER BY c.status = 'OPEN' DESC, c.created_at DESC`).all(phone) as any[]).map(rowToCase);
+    WHERE owned.owner_phone ${phoneMatchOperator} ? ORDER BY c.status = 'OPEN' DESC, c.created_at DESC`).all(phoneLookup(phone)) as any[]).map(rowToCase);
 }
 
 export function ownerForCase(id: string): string | null {
   const row = getDb().prepare(`SELECT s.owner_phone AS phone FROM cases c
     JOIN transactions t ON t.id = c.txn_id JOIN shops s ON s.id = t.shop_id WHERE c.id = ?`).get(id) as any;
-  return row?.phone ?? null;
+  return row?.phone ? revealPhone(row.phone) : null;
 }
 
 export function isShopOwner(phone: string): boolean {
-  return !!getDb().prepare(`SELECT 1 FROM shops WHERE owner_phone = ? LIMIT 1`).get(phone);
+  return !!getDb().prepare(`SELECT 1 FROM shops WHERE owner_phone ${phoneMatchOperator} ? LIMIT 1`).get(phoneLookup(phone));
 }
 
 export function getOtp(phone: string): { code_hash: string; expires_at: number; attempts: number; requested_at: number } | null {
-  return getDb().prepare(`SELECT code_hash, expires_at, attempts, requested_at FROM owner_otps WHERE phone = ?`).get(phone) as any ?? null;
+  return getDb().prepare(`SELECT code_hash, expires_at, attempts, requested_at FROM owner_otps WHERE phone ${phoneMatchOperator} ?`).get(phoneLookup(phone)) as any ?? null;
 }
 
 export function setOtp(phone: string, hash: string, expiresAt: number): void {
-  getDb().prepare(`INSERT INTO owner_otps (phone, code_hash, expires_at, requested_at, attempts) VALUES (?, ?, ?, ?, 0)
-    ON CONFLICT(phone) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at,
-    requested_at=excluded.requested_at, attempts=0`).run(phone, hash, expiresAt, now());
+  const d = getDb();
+  d.prepare(`DELETE FROM owner_otps WHERE phone ${phoneMatchOperator} ?`).run(phoneLookup(phone));
+  d.prepare(`INSERT INTO owner_otps (phone, code_hash, expires_at, requested_at, attempts) VALUES (?, ?, ?, ?, 0)`).run(protectPhone(phone), hash, expiresAt, now());
 }
 
-export function failOtp(phone: string): void { getDb().prepare(`UPDATE owner_otps SET attempts=attempts+1 WHERE phone=?`).run(phone); }
-export function clearOtp(phone: string): void { getDb().prepare(`DELETE FROM owner_otps WHERE phone=?`).run(phone); }
+export function failOtp(phone: string): void { getDb().prepare(`UPDATE owner_otps SET attempts=attempts+1 WHERE phone ${phoneMatchOperator} ?`).run(phoneLookup(phone)); }
+export function clearOtp(phone: string): void { getDb().prepare(`DELETE FROM owner_otps WHERE phone ${phoneMatchOperator} ?`).run(phoneLookup(phone)); }
 export function putOwnerSession(hash: string, phone: string, expiresAt: number): void {
-  getDb().prepare(`INSERT INTO owner_sessions VALUES (?, ?, ?)`).run(hash, phone, expiresAt);
+  getDb().prepare(`INSERT INTO owner_sessions VALUES (?, ?, ?)`).run(hash, protectPhone(phone), expiresAt);
 }
 export function getOwnerSession(hash: string): string | null {
   const row = getDb().prepare(`SELECT phone FROM owner_sessions WHERE token_hash=? AND expires_at>?`).get(hash, now()) as any;
-  return row?.phone ?? null;
+  return row?.phone ? revealPhone(row.phone) : null;
 }
 export function deleteOwnerSession(hash: string): void { getDb().prepare(`DELETE FROM owner_sessions WHERE token_hash=?`).run(hash); }
 export function prunePrivateData(): void {
@@ -338,7 +366,7 @@ export function prunePrivateData(): void {
   d.prepare(`DELETE FROM owner_sessions WHERE expires_at < ?`).run(now());
 }
 export function auditRefund(caseId: string | null, txnId: string, actorPhone: string, action: string, providerRefundId: string | null): void {
-  getDb().prepare(`INSERT INTO refund_audit (case_id, txn_id, actor_phone, action, provider_refund_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`).run(caseId, txnId, actorPhone, action, providerRefundId, now());
+  getDb().prepare(`INSERT INTO refund_audit (case_id, txn_id, actor_phone, action, provider_refund_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`).run(caseId, txnId, protectPhone(actorPhone), action, providerRefundId, now());
 }
 
 export function refundClaim(txnId: string, reason: string): { idempotency_key: string; reason: string; status: string; provider_refund_id: string | null } {
@@ -373,11 +401,11 @@ export function listRefunds(): any[] {
 }
 
 export function logSms(to: string, body: string, provider: string, providerId: string | null): void {
-  getDb().prepare(`INSERT INTO sms_log (to_phone, body, provider, provider_id, created_at) VALUES (?, ?, ?, ?, ?)`).run(to, body, provider, providerId, now());
+  getDb().prepare(`INSERT INTO sms_log (to_phone, body, provider, provider_id, created_at) VALUES (?, ?, ?, ?, ?)`).run(protectPhone(to), protect(body), provider, providerId, now());
 }
 
 export function listSms(): any[] {
-  return getDb().prepare(`SELECT * FROM sms_log ORDER BY id DESC LIMIT 50`).all();
+  return (getDb().prepare(`SELECT * FROM sms_log ORDER BY id DESC LIMIT 50`).all() as any[]).map((row) => ({ ...row, to_phone: revealPhone(row.to_phone), body: reveal(row.body) }));
 }
 
 export function wipe(): void {

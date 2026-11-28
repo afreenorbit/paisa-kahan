@@ -20,6 +20,8 @@ Every key is optional, and the server uses whichever ones are present (see the c
 
 The partner dashboard at `/dashboard` uses a six-digit SMS sign-in code sent only to a registered shop owner's number. Set `OPERATIONS_PHONE` for an operations login that can see all cases and metrics. In local development without an SMS provider, the code appears in the server console; production requires an SMS provider.
 
+Production also requires `PII_ENCRYPTION_KEY` (32 random bytes, base64). With it, phone numbers and stored conversation/SMS text use AES-GCM encryption at rest; phone lookups use a keyed index prefix. Existing plaintext rows are migrated on startup. Keep the key backed up: losing it makes those rows unreadable. The scheduler deletes stored turns after 30 days.
+
 ## Real integrations
 
 | service | what it does here | turn on with |
