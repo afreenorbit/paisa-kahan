@@ -97,6 +97,7 @@ export function useCall() {
 
   const listen = useCallback((turn: (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => Promise<void>, currentLang: Lang, token: number) => {
     if (!active.current || epoch.current !== token) return;
+    setStage("listening");
     const instance = createRecognition();
     if (!instance) { setError("Voice recognition is unavailable here. Open this page in Chrome or use the demo panel."); return; }
     recognition.current = instance;
@@ -124,7 +125,6 @@ export function useCall() {
         try { instance.start(); } catch { /* silence timer remains active */ }
       }
     };
-    setStage("listening");
     try { instance.start(); } catch { setError("Could not start the microphone. Please try again."); stop(); return; }
     silenceTimer.current = window.setTimeout(() => {
       if (processing.current || !active.current || epoch.current !== token) return;
@@ -162,6 +162,7 @@ export function useCall() {
     if (!id || !active.current) return;
     processing.current = true;
     clearTimer();
+    if (recognition.current) recognition.current.onend = null;
     recognition.current?.abort();
     if (recorder.current?.state === "recording") recorder.current.stop();
     setStage("thinking");
