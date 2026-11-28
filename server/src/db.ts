@@ -1,0 +1,278 @@
+// SQLite storage using Node's built-in driver (node:sqlite, Node 22.13+).
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import type { Shop, ShopCategory, Transaction, TxnStatus } from "./engine/types.js";
+import { now } from "./time.js";
+
+let db: DatabaseSync;
+
+export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): DatabaseSync {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS shops (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+      aliases TEXT NOT NULL, owner_phone TEXT
+    );
+    CREATE TABLE IF NOT EXISTS transactions (
+      id TEXT PRIMARY KEY, payer_phone TEXT NOT NULL, amount INTEGER NOT NULL,
+      shop_id TEXT NOT NULL REFERENCES shops(id), paid_at INTEGER NOT NULL,
+      status TEXT NOT NULL, reversal_deadline INTEGER, gateway_payment_id TEXT,
+      utr TEXT NOT NULL, followed_up_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_txn_payer ON transactions(payer_phone, paid_at);
+    CREATE TABLE IF NOT EXISTS calls (
+      id TEXT PRIMARY KEY, channel TEXT NOT NULL, caller_phone TEXT NOT NULL,
+      language TEXT, started_at INTEGER NOT NULL, ended_at INTEGER,
+      answered_at INTEGER, outcome TEXT, human_needed INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS turns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT NOT NULL, role TEXT NOT NULL,
+      text TEXT NOT NULL, confidence REAL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS cases (
+      id TEXT PRIMARY KEY, txn_id TEXT, call_id TEXT, kind TEXT NOT NULL,
+      status TEXT NOT NULL, amount INTEGER, caller_phone TEXT NOT NULL, language TEXT,
+      summary_line1 TEXT NOT NULL, summary_line2 TEXT NOT NULL,
+      created_at INTEGER NOT NULL, resolved_at INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS refunds (
+      id TEXT PRIMARY KEY, txn_id TEXT NOT NULL, amount INTEGER NOT NULL, provider TEXT NOT NULL,
+      provider_refund_id TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sms_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, to_phone TEXT NOT NULL, body TEXT NOT NULL,
+      provider TEXT NOT NULL, provider_id TEXT, created_at INTEGER NOT NULL
+    );
+  `);
+  return db;
+}
+
+export function getDb(): DatabaseSync {
+  if (!db) openDb();
+  return db;
+}
+
+// ---------- shops ----------
+
+export function upsertShop(s: Shop): void {
+  getDb()
+    .prepare(`INSERT INTO shops (id, name, category, aliases, owner_phone) VALUES (?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET name=excluded.name, category=excluded.category,
+              aliases=excluded.aliases, owner_phone=excluded.owner_phone`)
+    .run(s.id, s.name, s.category, JSON.stringify(s.aliases), s.ownerPhone);
+}
+
+export function listShops(): Shop[] {
+  return (getDb().prepare(`SELECT * FROM shops`).all() as any[]).map((r) => ({
+    id: r.id,
+    name: r.name,
+    category: r.category as ShopCategory,
+    aliases: JSON.parse(r.aliases),
+    ownerPhone: r.owner_phone,
+  }));
+}
+
+// ---------- transactions ----------
+
+function rowToTxn(r: any): Transaction {
+  return {
+    id: r.id,
+    payerPhone: r.payer_phone,
+    amount: r.amount,
+    shopId: r.shop_id,
+    shopName: r.shop_name,
+    shopCategory: r.shop_category,
+    paidAt: r.paid_at,
+    status: r.status as TxnStatus,
+    reversalDeadline: r.reversal_deadline ?? null,
+    gatewayPaymentId: r.gateway_payment_id ?? null,
+    utr: r.utr,
+    followedUpAt: r.followed_up_at ?? null,
+  };
+}
+
+const TXN_SELECT = `SELECT t.*, s.name AS shop_name, s.category AS shop_category
+                    FROM transactions t JOIN shops s ON s.id = t.shop_id`;
+
+export function insertTxn(t: Omit<Transaction, "shopName" | "shopCategory">): void {
+  getDb()
+    .prepare(`INSERT OR REPLACE INTO transactions
+      (id, payer_phone, amount, shop_id, paid_at, status, reversal_deadline, gateway_payment_id, utr, followed_up_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(t.id, t.payerPhone, t.amount, t.shopId, t.paidAt, t.status, t.reversalDeadline, t.gatewayPaymentId, t.utr, t.followedUpAt);
+}
+
+export function getTxn(id: string): Transaction | null {
+  const r = getDb().prepare(`${TXN_SELECT} WHERE t.id = ?`).get(id);
+  return r ? rowToTxn(r) : null;
+}
+
+export function recentTxns(phone: string, sinceMs: number): Transaction[] {
+  return (getDb().prepare(`${TXN_SELECT} WHERE t.payer_phone = ? AND t.paid_at >= ? ORDER BY t.paid_at DESC`).all(phone, sinceMs) as any[]).map(rowToTxn);
+}
+
+export function allTxns(): Transaction[] {
+  return (getDb().prepare(`${TXN_SELECT} ORDER BY t.paid_at DESC`).all() as any[]).map(rowToTxn);
+}
+
+export function setTxnStatus(id: string, status: TxnStatus): void {
+  getDb().prepare(`UPDATE transactions SET status = ? WHERE id = ?`).run(status, id);
+}
+
+export function markFollowedUp(id: string): void {
+  getDb().prepare(`UPDATE transactions SET followed_up_at = ? WHERE id = ?`).run(now(), id);
+}
+
+export function overdueTxns(): Transaction[] {
+  return (getDb()
+    .prepare(`${TXN_SELECT} WHERE t.status = 'DEBITED_NOT_RECEIVED' AND t.reversal_deadline IS NOT NULL
+              AND t.reversal_deadline < ? AND t.followed_up_at IS NULL`)
+    .all(now()) as any[]).map(rowToTxn);
+}
+
+// ---------- calls & turns ----------
+
+export function createCall(channel: "web" | "phone", callerPhone: string): string {
+  const id = randomUUID();
+  getDb().prepare(`INSERT INTO calls (id, channel, caller_phone, started_at) VALUES (?, ?, ?, ?)`).run(id, channel, callerPhone, now());
+  return id;
+}
+
+export function updateCall(id: string, f: { language?: string; answeredAt?: number | null; endedAt?: number; outcome?: string; humanNeeded?: boolean }): void {
+  const d = getDb();
+  if (f.language) d.prepare(`UPDATE calls SET language = ? WHERE id = ?`).run(f.language, id);
+  if (f.answeredAt) d.prepare(`UPDATE calls SET answered_at = COALESCE(answered_at, ?) WHERE id = ?`).run(f.answeredAt, id);
+  if (f.endedAt) d.prepare(`UPDATE calls SET ended_at = ? WHERE id = ?`).run(f.endedAt, id);
+  if (f.outcome) d.prepare(`UPDATE calls SET outcome = ? WHERE id = ?`).run(f.outcome, id);
+  if (f.humanNeeded) d.prepare(`UPDATE calls SET human_needed = 1 WHERE id = ?`).run(id);
+}
+
+/** Text MUST already be redacted. sensitive.ts is the only way in. */
+export function logTurn(callId: string, role: "caller" | "bot", text: string, confidence?: number): void {
+  getDb().prepare(`INSERT INTO turns (call_id, role, text, confidence, created_at) VALUES (?, ?, ?, ?, ?)`).run(callId, role, text, confidence ?? null, now());
+}
+
+export function callTurns(callId: string): { role: string; text: string; confidence: number | null }[] {
+  return getDb().prepare(`SELECT role, text, confidence FROM turns WHERE call_id = ? ORDER BY id`).all(callId) as any[];
+}
+
+export function metrics() {
+  const d = getDb();
+  const calls = d.prepare(`SELECT COUNT(*) n, SUM(human_needed) humans,
+      AVG(CASE WHEN answered_at IS NOT NULL THEN (answered_at - started_at) / 1000.0 END) avg_secs,
+      SUM(CASE WHEN answered_at IS NOT NULL AND answered_at - started_at <= 120000 THEN 1 ELSE 0 END) under2,
+      SUM(CASE WHEN answered_at IS NOT NULL THEN 1 ELSE 0 END) answered
+      FROM calls`).get() as any;
+  return {
+    calls: calls.n ?? 0,
+    answered: calls.answered ?? 0,
+    answeredUnder2Min: calls.under2 ?? 0,
+    avgSecondsToAnswer: calls.avg_secs ? Math.round(calls.avg_secs) : null,
+    neededHuman: calls.humans ?? 0,
+  };
+}
+
+// ---------- cases ----------
+
+export type CaseKind = "REFUND_APPROVAL" | "HUMAN_CALLBACK" | "BANK_DELAY";
+export type CaseStatus = "OPEN" | "REFUNDED" | "CALLED" | "CLOSED";
+
+export interface CaseRow {
+  id: string;
+  txnId: string | null;
+  callId: string | null;
+  kind: CaseKind;
+  status: CaseStatus;
+  amount: number | null;
+  callerPhone: string;
+  language: string | null;
+  summaryLine1: string;
+  summaryLine2: string;
+  createdAt: number;
+  resolvedAt: number | null;
+  shopName?: string | null;
+  paidAt?: number | null;
+}
+
+export function createCase(c: Omit<CaseRow, "id" | "createdAt" | "resolvedAt" | "status">): CaseRow {
+  const d = getDb();
+  // One open case per transaction + kind: a repeat caller shouldn't create duplicates.
+  if (c.txnId) {
+    const existing = d.prepare(`SELECT id FROM cases WHERE txn_id = ? AND kind = ? AND status = 'OPEN'`).get(c.txnId, c.kind) as any;
+    if (existing) return getCase(existing.id)!;
+  }
+  const id = `C-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+  d.prepare(`INSERT INTO cases (id, txn_id, call_id, kind, status, amount, caller_phone, language, summary_line1, summary_line2, created_at)
+             VALUES (?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?)`)
+    .run(id, c.txnId, c.callId, c.kind, c.amount, c.callerPhone, c.language, c.summaryLine1, c.summaryLine2, now());
+  return getCase(id)!;
+}
+
+function rowToCase(r: any): CaseRow {
+  return {
+    id: r.id,
+    txnId: r.txn_id,
+    callId: r.call_id,
+    kind: r.kind,
+    status: r.status,
+    amount: r.amount,
+    callerPhone: r.caller_phone,
+    language: r.language,
+    summaryLine1: r.summary_line1,
+    summaryLine2: r.summary_line2,
+    createdAt: r.created_at,
+    resolvedAt: r.resolved_at,
+    shopName: r.shop_name ?? null,
+    paidAt: r.paid_at ?? null,
+  };
+}
+
+const CASE_SELECT = `SELECT c.*, s.name AS shop_name, t.paid_at AS paid_at FROM cases c
+                     LEFT JOIN transactions t ON t.id = c.txn_id LEFT JOIN shops s ON s.id = t.shop_id`;
+
+export function getCase(id: string): CaseRow | null {
+  const r = getDb().prepare(`${CASE_SELECT} WHERE c.id = ?`).get(id);
+  return r ? rowToCase(r) : null;
+}
+
+export function listCases(): CaseRow[] {
+  return (getDb().prepare(`${CASE_SELECT} ORDER BY c.status = 'OPEN' DESC, c.created_at DESC`).all() as any[]).map(rowToCase);
+}
+
+export function resolveCase(id: string, status: CaseStatus): void {
+  getDb().prepare(`UPDATE cases SET status = ?, resolved_at = ? WHERE id = ?`).run(status, now(), id);
+}
+
+// ---------- refunds & sms ----------
+
+export function insertRefund(r: { txnId: string; amount: number; provider: string; providerRefundId: string | null; status: string }): string {
+  const id = randomUUID();
+  getDb().prepare(`INSERT INTO refunds (id, txn_id, amount, provider, provider_refund_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, r.txnId, r.amount, r.provider, r.providerRefundId, r.status, now());
+  return id;
+}
+
+export function updateRefundByProviderId(providerRefundId: string, status: string): { txn_id: string } | undefined {
+  getDb().prepare(`UPDATE refunds SET status = ? WHERE provider_refund_id = ?`).run(status, providerRefundId);
+  return getDb().prepare(`SELECT txn_id FROM refunds WHERE provider_refund_id = ?`).get(providerRefundId) as any;
+}
+
+export function listRefunds(): any[] {
+  return getDb().prepare(`SELECT * FROM refunds ORDER BY created_at DESC`).all();
+}
+
+export function logSms(to: string, body: string, provider: string, providerId: string | null): void {
+  getDb().prepare(`INSERT INTO sms_log (to_phone, body, provider, provider_id, created_at) VALUES (?, ?, ?, ?, ?)`).run(to, body, provider, providerId, now());
+}
+
+export function listSms(): any[] {
+  return getDb().prepare(`SELECT * FROM sms_log ORDER BY id DESC LIMIT 50`).all();
+}
+
+export function wipe(): void {
+  getDb().exec(`DELETE FROM turns; DELETE FROM calls; DELETE FROM cases; DELETE FROM refunds; DELETE FROM sms_log; DELETE FROM transactions; DELETE FROM shops;`);
+}
