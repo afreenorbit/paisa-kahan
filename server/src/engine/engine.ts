@@ -291,7 +291,9 @@ function match(s: SessionState): Step {
   return { lines: [disambiguationQuestion(s, c)] };
 }
 
-function disambiguationQuestion(s: SessionState, c: Transaction[]): string {
+function disambiguationQuestion(s: SessionState, all: Transaction[]): string {
+  // Most likely first: payments with a problem before ones that went through.
+  const c = [...all].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a)) || a.paidAt - b.paidAt);
   const cats = [...new Set(c.map((x) => x.shopCategory))];
   const shops = [...new Set(c.map((x) => x.shopId))];
   if (shops.length > 1) {

@@ -6,6 +6,7 @@ import type { CardColour, Lang, ShopCategory } from "./types.js";
 type Lines = Record<string, string>;
 
 const hi: Lines = {
+  sms_refund: "Paisa Kahan: {shop} ke Rs {amount} wapas bhej diye gaye hain, 1-2 ghante mein aa jayenge. Hum kabhi PIN/OTP nahi maangte.",
   callback_intro: "Namaste, Paisa Kahan se bol rahe hain. {when} {shop} ke {amount} rupaye ke baare mein, reference ke aakhri chaar ank {ref4}.",
   greeting: "Namaste, Paisa Kahan. Batayiye, kya hua?",
   reassure: "Ghabraiye mat, paisa dhoondh lete hain.",
@@ -59,6 +60,7 @@ const hi: Lines = {
 };
 
 const kn: Lines = {
+  sms_refund: "Paisa Kahan: {shop} Rs {amount} vaapas kalisiddeevi, 1-2 ganteyalli baruttade. Naavu PIN/OTP kelalla.",
   callback_intro: "ನಮಸ್ಕಾರ, ಪೈಸಾ ಕಹಾಂ ಇಂದ ಕಾಲ್ ಮಾಡ್ತಿದ್ದೀವಿ. {when} {shop} ಅಲ್ಲಿ {amount} ರೂಪಾಯಿ ಬಗ್ಗೆ, ರೆಫರೆನ್ಸ್ ಕೊನೆಯ ನಾಲ್ಕು ಅಂಕಿ {ref4}.",
   greeting: "ನಮಸ್ಕಾರ, ಪೈಸಾ ಕಹಾಂ. ಹೇಳಿ, ಏನಾಯ್ತು?",
   reassure: "ಗಾಬರಿ ಆಗಬೇಡಿ, ಹಣ ಹುಡುಕೋಣ.",
@@ -112,6 +114,7 @@ const kn: Lines = {
 };
 
 const ta: Lines = {
+  sms_refund: "Paisa Kahan: {shop} Rs {amount} thiruppi anuppittom, 1-2 mani nerathula varum. Naanga PIN/OTP ketka maattom.",
   callback_intro: "வணக்கம், பைசா கஹாம்-ல இருந்து பேசுறோம். {when} {shop} கடையில {amount} ரூபாய் பத்தி, ரெஃபரன்ஸ் கடைசி நாலு எண் {ref4}.",
   greeting: "வணக்கம், பைசா கஹாம். சொல்லுங்க, என்ன ஆச்சு?",
   reassure: "பயப்படாதீங்க, பணத்தை கண்டுபிடிக்கலாம்.",
@@ -165,6 +168,7 @@ const ta: Lines = {
 };
 
 const en: Lines = {
+  sms_refund: "Paisa Kahan: Rs {amount} from {shop} has been refunded and will reach you in 1-2 hours. We never ask for PIN/OTP.",
   callback_intro: "Namaste, this is Paisa Kahan calling about {amount} rupees at {shop}, {when}. Reference ending {ref4}.",
   greeting: "Namaste, this is Paisa Kahan. Tell me, what happened?",
   reassure: "Don't worry, we'll find your money.",
