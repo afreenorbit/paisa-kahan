@@ -12,8 +12,8 @@ This file is the source of truth for what we build and in what order. Each phase
 2. **Never guess.** Speech-to-text confidence below 0.6 means we ask again. The amount is always read back before we act on it.
 3. **Never touch secrets.** If the caller starts saying a PIN, OTP, CVV or card number, we interrupt, and the digits are removed *before* the text is stored, logged, shown or sent to any model or third party.
 4. **Money only flows in.** The system can issue refunds to the payer. It has no code path that collects money from a caller.
-5. **Every provider is swappable and optional.** Each real service (Claude, Sarvam, Twilio, Razorpay) sits behind an interface with a local fallback. No keys means the prototype still works end to end with mock or browser providers.
-6. **The rule engine owns the conversation; the LLM only extracts.** The dialogue is a deterministic state machine we can test. Claude turns a messy code-mixed sentence into `{intent, amount, shop_name, time_hint, language}`; the state machine decides what to say. That keeps replies predictable and auditable, and the tests run offline.
+5. **Every provider is swappable and optional.** Each real service (Groq, Sarvam, Twilio, Razorpay) sits behind an interface with a local fallback. No keys means the prototype still works end to end with mock or browser providers.
+6. **The rule engine owns the conversation; the LLM only extracts.** The dialogue is a deterministic state machine we can test. An LLM (Groq or Sarvam) turns a messy code-mixed sentence into `{intent, amount, shop_name, time_hint, language}`; the state machine decides what to say. That keeps replies predictable and auditable, and the tests run offline.
 
 ---
 
@@ -23,7 +23,7 @@ This file is the source of truth for what we build and in what order. Each phase
                          ┌──────────────────────────── server (Node 24 + Express + TypeScript) ────────────────────────────┐
  Browser caller screen ──┤ /api/session, /api/session/:id/turn, /api/session/:id/audio                                    │
  (Web Speech / mic)      │                                                                                                  │
-                         │   Dialogue engine (state machine)  ◄── NLU: rules (always)  +  Claude extraction (when key set)  │
+                         │   Dialogue engine (state machine)  ◄── NLU: rules (always)  +  Groq / Sarvam LLM (when key set) │
  Phone call (Twilio) ────┤ /twilio/voice, /twilio/gather          │                                                         │
                          │                                         ├── Matcher: last 10 days of transactions for caller     │
  Razorpay webhooks ──────┤ /webhooks/razorpay                      ├── Actions: refund (Razorpay | mock), case, SMS, callback│
@@ -31,7 +31,7 @@ This file is the source of truth for what we build and in what order. Each phase
  Shop owner dashboard ───┤ /api/cases, /api/cases/:id/approve                                                              │
                          │                                                                                                  │
                          │   Providers: STT (Sarvam | browser) · TTS (Sarvam | browser) · SMS (Twilio | console)             │
-                         │              Voice (Twilio) · Refunds (Razorpay | mock) · LLM (Claude | none)                     │
+                         │              Voice (Twilio) · Refunds (Razorpay | mock) · LLM (Groq | Sarvam | rules)             │
                          │   Storage: node:sqlite (transactions, cases, calls, turns, sms_log, refunds)                      │
                          │   Scheduler: deadline watcher → callback + SMS when a bank misses T+1                             │
                          └──────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -62,9 +62,8 @@ paisa-kahan/
         replies.ts        all spoken lines in hi, kn, ta, en
         summary.ts        2-line case summary for the dashboard
       providers/
-        llm.ts            Claude structured extraction (+ timeout, fallback to rules)
-        stt.ts            Sarvam speech-to-text (saaras:v4, auto language)
-        tts.ts            Sarvam text-to-speech (bulbul) + transliteration for Hindi
+        llm.ts            Groq → Sarvam JSON extraction (+ timeout, fallback to rules)
+        speech.ts         STT: Sarvam saaras:v4 → Groq Whisper; TTS: Sarvam bulbul + Hindi transliteration
         sms.ts            Twilio SMS | console log
         voice.ts          Twilio outbound callback
         refunds.ts        Razorpay refunds | mock
@@ -130,7 +129,7 @@ Goal: the whole conversation works as text in, text out, and is covered by tests
 ### Phase 2 — Web prototype (browser voice)
 Goal: the demo from the brief, on a phone-sized screen, using the browser's own speech.
 
-> **Ownership:** `web/` on `main` is being built by Codex against [`docs/API.md`](docs/API.md). A reference implementation of this phase (call loop, VAD recorder, waveform, dashboard) lives on branch `claude/web-reference`. The checklist below is the spec either UI must meet.
+> The UI talks to the server only through the contract in [`docs/API.md`](docs/API.md). The checklist below is the spec the UI must meet.
 
 - [ ] Caller screen: one big round mic button, live waveform (Web Audio analyser), transcript, big status card (green/amber/red), one-line reply
 - [ ] Call loop: tap once → greeting spoken → listens automatically → sends final transcript + confidence → speaks reply (slow rate) → listens again; 8 s silence timer starts after each reply
@@ -144,14 +143,15 @@ Goal: the demo from the brief, on a phone-sized screen, using the browser's own 
 ### Phase 3 — Real AI providers
 Goal: better understanding and natural Indian-language voices.
 
-- [x] **Claude** structured extraction (`@anthropic-ai/sdk`, `messages.parse` + Zod schema, model `claude-opus-5-5` at low effort by default, overridable with `CLAUDE_MODEL`). Hard 4 s timeout; on timeout, error or refusal we use the rule result. Rules always run too; a digit amount from rules wins over the LLM if they disagree. Text containing PIN/OTP is never sent.
+- [x] **LLM extraction, whichever key is present:** Groq (`openai/gpt-oss-20b` by default, JSON mode) first, then Sarvam (`sarvam-105b`, reasoning off), then rules. Each call has a hard 4 s timeout; invalid JSON or an error moves to the next provider. Output is validated with a Zod schema. Rules always run too; a digit amount from rules wins over the LLM if they disagree. Text containing PIN/OTP is never sent.
+- [x] **Speech-to-text chain:** Sarvam `saaras:v4` first, then Groq Whisper (`whisper-large-v3`, `verbose_json`, confidence from segment `avg_logprob` and `no_speech_prob`), then the browser.
 - [x] **Sarvam speech-to-text** (`saaras:v4`, `language_code: unknown` so it detects Hindi/Kannada/Tamil; built for code-mixed Indian speech). The browser records with MediaRecorder and uploads when the server reports Sarvam is on. Sarvam returns no word confidence, so confidence = f(language_probability, transcript length, empty result) — documented in `stt.ts` and tunable.
 - [x] **Sarvam text-to-speech** (`bulbul:v3`, pace 0.85, calm female voice, `hi-IN`/`kn-IN`/`ta-IN`). Hindi replies are written in romanised Hinglish for display, so they go through Sarvam **transliterate** to Devanagari before speaking. Falls back to browser `speechSynthesis`.
 - [ ] Later: Sarvam streaming STT over WebSocket to cut latency; keyterms list (shop names) for better recognition.
 
-**Status:** adapters built and typechecked; not yet run against live keys. The web UI still has to upload audio to `/api/session/:id/audio` when Sarvam is on.
+**Status:** adapters built and typechecked; not yet run against live keys. The web UI uploads audio to `/api/session/:id/audio` when `/api/health` reports `serverStt: true`.
 
-**Exit:** with `ANTHROPIC_API_KEY` and `SARVAM_API_KEY` set, a Kannada sentence is understood and the reply is spoken in Kannada.
+**Exit:** with `GROQ_API_KEY` and/or `SARVAM_API_KEY` set, a Kannada sentence is understood and the reply is spoken in Kannada.
 
 ### Phase 4 — Real phone calls and SMS (Twilio)
 Goal: call a real number from a keypad phone.
@@ -207,8 +207,9 @@ All optional. Missing keys switch that provider to its local fallback. `GET /api
 |---|---|
 | `PORT` | server port (default 8787) |
 | `PUBLIC_BASE_URL` | public https URL (ngrok) for Twilio + Razorpay webhooks |
-| `ANTHROPIC_API_KEY`, `CLAUDE_MODEL` | Claude extraction |
-| `SARVAM_API_KEY`, `SARVAM_TTS_SPEAKER` | Indian-language STT + TTS |
+| `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_STT_MODEL` | LLM extraction (first choice), Whisper speech-to-text (fallback) |
+| `SARVAM_LLM_MODEL`, `LLM_PROVIDER`, `STT_PROVIDER` | Sarvam LLM model; provider order or `off` |
+| `SARVAM_API_KEY`, `SARVAM_TTS_SPEAKER` | Indian-language STT + TTS (first choice), LLM (fallback) |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER` | calls + SMS |
 | `DEMO_PHONE_OVERRIDE` | treat every caller as this phone (demo) |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | refunds + webhooks |

@@ -1,5 +1,7 @@
-// Sarvam AI: Indian-language speech-to-text, text-to-speech and transliteration.
-// Docs: https://docs.sarvam.ai/api-reference-docs (STT saaras:v4, TTS bulbul:v3, /transliterate)
+// Speech providers.
+//   STT: Sarvam saaras:v4 → Groq Whisper (whisper-large-v3) → browser, by which keys are set.
+//   TTS: Sarvam bulbul:v3 → browser speechSynthesis. (Groq has no Indian-language voices.)
+// Docs: https://docs.sarvam.ai/api-reference-docs, https://console.groq.com/docs/speech-to-text
 import { createHash } from "node:crypto";
 import { config } from "../config.js";
 import { LANG_BCP47, type Lang } from "../engine/types.js";
@@ -25,11 +27,15 @@ export function estimateConfidence(text: string, languageProbability: number | n
   return 0.85;
 }
 
-export async function transcribe(audio: Buffer, mime: string, langHint: Lang | null, keyterms: string[] = []): Promise<SttResult> {
-  if (!config.sarvamEnabled) throw new Error("Sarvam STT not configured");
-  const form = new FormData();
+function audioFile(audio: Buffer, mime: string): { blob: Blob; name: string } {
   const ext = mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : mime.includes("mp4") ? "m4a" : "webm";
-  form.append("file", new Blob([new Uint8Array(audio)], { type: mime || "audio/webm" }), `audio.${ext}`);
+  return { blob: new Blob([new Uint8Array(audio)], { type: mime || "audio/webm" }), name: `audio.${ext}` };
+}
+
+async function sarvamTranscribe(audio: Buffer, mime: string, langHint: Lang | null, keyterms: string[]): Promise<SttResult> {
+  const form = new FormData();
+  const f = audioFile(audio, mime);
+  form.append("file", f.blob, f.name);
   form.append("model", "saaras:v4");
   form.append("mode", "transcribe");
   form.append("language_code", langHint ? LANG_BCP47[langHint] : "unknown");
@@ -40,10 +46,64 @@ export async function transcribe(audio: Buffer, mime: string, langHint: Lang | n
     body: form,
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) throw new Error(`Sarvam STT ${res.status}: ${await res.text()}`);
+  if (!res.ok) throw new Error(`Sarvam STT ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = (await res.json()) as { transcript?: string; language_code?: string | null; language_probability?: number | null };
   const text = data.transcript ?? "";
   return { text, confidence: estimateConfidence(text, data.language_probability), language: data.language_code ?? null };
+}
+
+const WHISPER_LANG: Record<string, string> = { hindi: "hi-IN", kannada: "kn-IN", tamil: "ta-IN", english: "en-IN", hi: "hi-IN", kn: "kn-IN", ta: "ta-IN", en: "en-IN" };
+
+/**
+ * Groq Whisper confidence: mean segment avg_logprob → probability, pulled down when Whisper
+ * itself thinks the clip is mostly silence (no_speech_prob), where it tends to invent text.
+ */
+export function whisperConfidence(text: string, segments: { avg_logprob?: number; no_speech_prob?: number }[]): number {
+  const base = estimateConfidence(text, null);
+  if (base < 0.6 || !segments.length) return base;
+  const lp = segments.reduce((a, s) => a + (s.avg_logprob ?? -1), 0) / segments.length;
+  const noSpeech = Math.max(...segments.map((s) => s.no_speech_prob ?? 0));
+  const c = Math.exp(lp) * (1 - noSpeech);
+  return Math.max(0, Math.min(0.95, c));
+}
+
+async function groqTranscribe(audio: Buffer, mime: string, langHint: Lang | null, keyterms: string[]): Promise<SttResult> {
+  const form = new FormData();
+  const f = audioFile(audio, mime);
+  form.append("file", f.blob, f.name);
+  form.append("model", config.groqSttModel);
+  form.append("response_format", "verbose_json");
+  form.append("temperature", "0");
+  if (langHint) form.append("language", langHint); // ISO-639-1: hi, kn, ta, en
+  // Whisper's prompt nudges spelling of names it would otherwise mangle.
+  form.append("prompt", `UPI payment helpline. Shops: ${keyterms.join(", ")}. Words: payment, refund, bank, rupaye, kata, cut aaytu.`.slice(0, 600));
+  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { authorization: `Bearer ${config.groqKey}` },
+    body: form,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Groq STT ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const data = (await res.json()) as { text?: string; language?: string; segments?: { avg_logprob?: number; no_speech_prob?: number }[] };
+  const text = (data.text ?? "").trim();
+  return { text, confidence: whisperConfidence(text, data.segments ?? []), language: data.language ? WHISPER_LANG[data.language.toLowerCase()] ?? null : null };
+}
+
+/** Tries each configured STT provider in order (STT_PROVIDER / whichever keys are set). */
+export async function transcribe(audio: Buffer, mime: string, langHint: Lang | null, keyterms: string[] = []): Promise<SttResult & { provider: string }> {
+  const providers = config.sttProviders;
+  if (!providers.length) throw new Error("no server speech-to-text configured");
+  let lastErr: Error | null = null;
+  for (const p of providers) {
+    try {
+      const r = p === "sarvam" ? await sarvamTranscribe(audio, mime, langHint, keyterms) : await groqTranscribe(audio, mime, langHint, keyterms);
+      return { ...r, provider: p };
+    } catch (err) {
+      lastErr = err as Error;
+      console.warn(`[stt] ${p}: ${lastErr.message}, trying next`);
+    }
+  }
+  throw lastErr ?? new Error("speech-to-text failed");
 }
 
 async function transliterateToDevanagari(text: string): Promise<string> {

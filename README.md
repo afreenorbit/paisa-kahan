@@ -16,14 +16,14 @@ npm run dev               # server on :8787, web on :5173
 npm test                  # acceptance tests for the brief's DONE WHEN list
 ```
 
-With no keys the whole flow works offline: rule-based understanding, browser speech, console SMS, mock refunds. `GET /api/health` shows which provider each part is using.
+Every key is optional, and the server uses whichever ones are present (see the comments in `.env.example`). With no keys the whole flow works offline: rule-based understanding, browser speech, console SMS, mock refunds. `GET /api/health` shows which provider each part is using.
 
 ## Real integrations
 
 | service | what it does here | turn on with |
 |---|---|---|
-| Claude (`claude-opus-5-5`) | Extracts `{intent, amount, shop, time, language}` from code-mixed speech. Rules always run too; on timeout or error the rules win. | `ANTHROPIC_API_KEY` |
-| Sarvam AI | Speech-to-text (`saaras:v4`, auto language detection) and calm Indian-language voices (`bulbul:v3`, pace 0.85) | `SARVAM_API_KEY` |
+| Groq | LLM extraction of `{intent, amount, shop, time, language}` from code-mixed speech (first choice); Whisper speech-to-text (fallback) | `GROQ_API_KEY` |
+| Sarvam AI | Speech-to-text (`saaras:v4`, auto language detection) and calm Indian-language voices (`bulbul:v3`, pace 0.85) (first choice); LLM extraction (fallback) | `SARVAM_API_KEY` |
 | Twilio | Real phone calls (`/twilio/voice` webhook, `<Gather input="speech">`), SMS, outbound callbacks | `TWILIO_*`, `PUBLIC_BASE_URL` |
 | Razorpay | Refunds on the call (≤ Rs 500) and on owner approval, refund webhooks, payment sync | `RAZORPAY_*` (test keys) |
 
@@ -50,6 +50,6 @@ docs/     API contract
 
 ## Safety rules built into the engine
 
-- Anything that looks like a PIN, OTP, CVV or card number is cut out **before** it is stored, logged, shown, or sent to Claude or any other service, and the caller is interrupted.
+- Anything that looks like a PIN, OTP, CVV or card number is cut out **before** it is stored, logged, shown, or sent to any LLM or other service, and the caller is interrupted.
 - Below 0.6 speech confidence it asks again, never guesses; the amount is always read back before acting.
 - It can only send money back to the payer.

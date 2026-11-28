@@ -1,7 +1,7 @@
 // JSON API for the web caller screen and the shop owner dashboard.
 import { Router } from "express";
 import multer from "multer";
-import { providerModes } from "../config.js";
+import { config, providerModes } from "../config.js";
 import { allTxns, callTurns, getCase, getTxn, listCases, listRefunds, listShops, listSms, metrics, resolveCase } from "../db.js";
 import { getSession, handleTurn, startSession } from "../engine/engine.js";
 import { t } from "../engine/replies.js";
@@ -23,7 +23,8 @@ async function withAudio(out: TurnOutput) {
 
 export const api = Router();
 
-api.get("/health", (_req, res) => res.json({ ok: true, providers: providerModes() }));
+// serverStt: true → record audio and POST it to /session/:id/audio; false → use browser speech recognition.
+api.get("/health", (_req, res) => res.json({ ok: true, serverStt: config.sttProviders.length > 0, providers: providerModes() }));
 
 api.post("/session", async (req, res) => {
   const lang = LANGS.includes(req.body?.lang) ? (req.body.lang as Lang) : undefined;
@@ -46,7 +47,7 @@ api.post("/session/:id/turn", async (req, res) => {
   res.json(await withAudio(out));
 });
 
-/** Browser records the caller; Sarvam transcribes it (auto-detects Hindi / Kannada / Tamil). */
+/** Browser records the caller; Sarvam (or Groq Whisper) transcribes it and detects Hindi / Kannada / Tamil. */
 api.post("/session/:id/audio", upload.single("audio"), async (req, res) => {
   const s = getSession(req.params.id);
   if (!s) return res.status(404).json({ error: "session not found" });
@@ -55,7 +56,7 @@ api.post("/session/:id/audio", upload.single("audio"), async (req, res) => {
     const keyterms = listShops().map((x) => x.name);
     const stt = await transcribe(req.file.buffer, req.file.mimetype, s.langLocked ? s.lang : null, keyterms);
     const out = await handleTurn(s.id, { text: stt.text, confidence: stt.confidence, language: stt.language, silence: !stt.text.trim() });
-    res.json({ ...(await withAudio(out)), stt: { confidence: stt.confidence, language: stt.language } });
+    res.json({ ...(await withAudio(out)), stt: { provider: stt.provider, confidence: stt.confidence, language: stt.language } });
   } catch (err) {
     console.warn(`[stt] ${(err as Error).message}`);
     res.status(502).json({ error: "speech-to-text failed", fallback: "browser" });

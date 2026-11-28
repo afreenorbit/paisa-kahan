@@ -17,7 +17,7 @@ interface Turn {
   phase: string;        // collect | ask_amount | confirm | disambiguate | ask_other_number | offer_human | yesno | guide | closing | ended
   ended: boolean;       // true → hang up after speaking `reply`
   events: string[];     // e.g. "pin:blocked", "refund:mock", "refund:razorpay", "case:refund_approval", "sms:reference"
-  audio: { base64: string; mime: string } | null; // Sarvam TTS when configured; otherwise null → use speechSynthesis
+  audio: { base64: string; mime: string } | null; // Sarvam TTS when SARVAM_API_KEY is set; otherwise null → use speechSynthesis
 }
 ```
 
@@ -25,10 +25,10 @@ interface Turn {
 
 | method | path | body | returns |
 |---|---|---|---|
-| GET | `/api/health` | | `{ ok, providers: { llm, stt, tts, sms, voice, refunds, gateway, publicBaseUrl } }` |
+| GET | `/api/health` | | `{ ok, serverStt, providers: { llm, stt, tts, sms, voice, refunds, gateway, publicBaseUrl } }` |
 | POST | `/api/session` | `{ phone?, lang? }` (phone defaults to 9000000001) | `{ sessionId, output: Turn, ...Turn }` (greeting) |
 | POST | `/api/session/:id/turn` | `{ text, confidence?, language?, silence? }` | `Turn` |
-| POST | `/api/session/:id/audio` | multipart, field `audio` (webm/ogg/wav) | `Turn & { stt: { confidence, language } }` — only when `providers.stt` starts with `"sarvam"` |
+| POST | `/api/session/:id/audio` | multipart, field `audio` (webm/ogg/wav) | `Turn & { stt: { provider, confidence, language } }` — only when health `serverStt` is `true` (Sarvam or Groq Whisper configured) |
 | GET | `/api/session/:id/turns` | | redacted call log |
 
 Rules the UI must keep:

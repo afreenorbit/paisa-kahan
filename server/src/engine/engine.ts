@@ -1,4 +1,4 @@
-// The conversation. A deterministic state machine: NLU (rules + optional Claude) tells it what
+// The conversation. A deterministic state machine: NLU (rules + optional Groq/Sarvam LLM) tells it what
 // the caller said; it decides what to say and what to do. Same engine for web and phone calls.
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
@@ -148,7 +148,7 @@ export async function handleTurn(sessionId: string, input: TurnInput): Promise<T
 async function understand(s: SessionState, raw: string, safe: string): Promise<Extraction> {
   const shops = listShops();
   const rules = ruleExtract(raw, shops, { bareAmount: s.phase === "ask_amount" });
-  // Claude only where free-form understanding matters; yes/no steps stay on fast rules.
+  // The LLM only where free-form understanding matters; yes/no steps stay on fast rules.
   const llmPhases = ["collect", "ask_amount", "disambiguate", "closing", "yesno"];
   const needsLlm = llmPhases.includes(s.phase) || rules.intent === "unknown";
   if (!needsLlm) return rules;

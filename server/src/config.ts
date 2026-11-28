@@ -9,13 +9,26 @@ export const config = {
   /** Real number that demo callbacks/SMS for the fake seed phone 9000000001 are routed to. */
   get demoDeliverTo() { return env("DEMO_DELIVER_TO"); },
 
-  get anthropicKey() { return env("ANTHROPIC_API_KEY"); },
-  get claudeModel() { return env("CLAUDE_MODEL") || "claude-opus-5-5"; },
-  get llmEnabled() { return !!env("ANTHROPIC_API_KEY") && env("LLM_MODE") !== "off"; },
+  get groqKey() { return env("GROQ_API_KEY"); },
+  get groqModel() { return env("GROQ_MODEL") || "openai/gpt-oss-20b"; },
+  get groqSttModel() { return env("GROQ_STT_MODEL") || "whisper-large-v3"; },
+  get groqEnabled() { return !!env("GROQ_API_KEY"); },
 
   get sarvamKey() { return env("SARVAM_API_KEY"); },
+  get sarvamLlmModel() { return env("SARVAM_LLM_MODEL") || "sarvam-105b"; },
   get sarvamSpeaker() { return env("SARVAM_TTS_SPEAKER") || "priya"; },
   get sarvamEnabled() { return !!env("SARVAM_API_KEY"); },
+
+  /** LLM providers to try, in order, among those whose key is set. LLM_PROVIDER=off → rules only. */
+  get llmProviders(): LlmProvider[] {
+    return pickProviders(env("LLM_PROVIDER"), ["groq", "sarvam"], { groq: this.groqEnabled, sarvam: this.sarvamEnabled });
+  },
+  get llmEnabled() { return this.llmProviders.length > 0; },
+
+  /** Server-side speech-to-text providers to try, in order. Empty → the browser listens. */
+  get sttProviders(): SttProvider[] {
+    return pickProviders(env("STT_PROVIDER"), ["sarvam", "groq"], { sarvam: this.sarvamEnabled, groq: this.groqEnabled });
+  },
 
   get twilioSid() { return env("TWILIO_ACCOUNT_SID"); },
   get twilioToken() { return env("TWILIO_AUTH_TOKEN"); },
@@ -32,10 +45,27 @@ export const config = {
   get schedulerEnabled() { return env("SCHEDULER") !== "off"; },
 };
 
+export type LlmProvider = "groq" | "sarvam";
+export type SttProvider = "sarvam" | "groq";
+
+/**
+ * `setting` is "auto" / empty (default order), "off", or a comma list like "sarvam,groq".
+ * Providers without a key are always skipped.
+ */
+function pickProviders<P extends string>(setting: string, defaultOrder: P[], available: Record<P, boolean>): P[] {
+  const s = setting.toLowerCase();
+  if (s === "off" || s === "none" || s === "rules" || s === "browser") return [];
+  const wanted = !s || s === "auto" ? defaultOrder : (s.split(",").map((x) => x.trim()).filter((x) => defaultOrder.includes(x as P)) as P[]);
+  return wanted.filter((p) => available[p]);
+}
+
+const LLM_LABEL = { groq: () => `groq (${config.groqModel})`, sarvam: () => `sarvam (${config.sarvamLlmModel})` };
+const STT_LABEL = { sarvam: () => "sarvam saaras:v4", groq: () => `groq (${config.groqSttModel})` };
+
 export function providerModes() {
   return {
-    llm: config.llmEnabled ? `claude (${config.claudeModel})` : "rules only",
-    stt: config.sarvamEnabled ? "sarvam saaras:v4" : "browser",
+    llm: config.llmProviders.length ? `${config.llmProviders.map((p) => LLM_LABEL[p]()).join(" → ")} → rules` : "rules only",
+    stt: config.sttProviders.length ? config.sttProviders.map((p) => STT_LABEL[p]()).join(" → ") : "browser",
     tts: config.sarvamEnabled ? `sarvam bulbul:v3 (${config.sarvamSpeaker})` : "browser",
     sms: config.twilioEnabled ? "twilio" : "console",
     voice: config.twilioEnabled ? "twilio" : "off",

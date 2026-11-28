@@ -1,8 +1,8 @@
 // The DONE WHEN list from the brief, as scripted calls. Runs fully offline (rules + mock providers).
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-process.env.LLM_MODE = "off";
-delete process.env.ANTHROPIC_API_KEY;
+process.env.LLM_PROVIDER = "off";
+delete process.env.GROQ_API_KEY;
 delete process.env.SARVAM_API_KEY;
 delete process.env.TWILIO_ACCOUNT_SID;
 delete process.env.RAZORPAY_KEY_ID;

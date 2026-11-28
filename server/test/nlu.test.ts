@@ -92,3 +92,45 @@ describe("STT confidence estimate", () => {
     expect(estimateConfidence("kal medical pe 450 kata", 0.95)).toBeGreaterThan(0.6);
   });
 });
+
+describe("provider selection", async () => {
+  const { config } = await import("../src/config.js");
+  const { whisperConfidence } = await import("../src/providers/speech.js");
+  const keep = { ...process.env };
+  const set = (env: Record<string, string | undefined>) => {
+    for (const k of ["GROQ_API_KEY", "SARVAM_API_KEY", "LLM_PROVIDER", "STT_PROVIDER"]) delete process.env[k];
+    Object.assign(process.env, env);
+  };
+
+  it("uses whichever keys are present, Groq first for the LLM, Sarvam first for STT", () => {
+    set({});
+    expect(config.llmProviders).toEqual([]);
+    expect(config.sttProviders).toEqual([]);
+    set({ GROQ_API_KEY: "g" });
+    expect(config.llmProviders).toEqual(["groq"]);
+    expect(config.sttProviders).toEqual(["groq"]);
+    set({ SARVAM_API_KEY: "s" });
+    expect(config.llmProviders).toEqual(["sarvam"]);
+    expect(config.sttProviders).toEqual(["sarvam"]);
+    set({ GROQ_API_KEY: "g", SARVAM_API_KEY: "s" });
+    expect(config.llmProviders).toEqual(["groq", "sarvam"]);
+    expect(config.sttProviders).toEqual(["sarvam", "groq"]);
+  });
+
+  it("honours LLM_PROVIDER / STT_PROVIDER order and off, skipping missing keys", () => {
+    set({ GROQ_API_KEY: "g", SARVAM_API_KEY: "s", LLM_PROVIDER: "sarvam,groq", STT_PROVIDER: "groq" });
+    expect(config.llmProviders).toEqual(["sarvam", "groq"]);
+    expect(config.sttProviders).toEqual(["groq"]);
+    set({ GROQ_API_KEY: "g", LLM_PROVIDER: "sarvam" });
+    expect(config.llmProviders).toEqual([]);
+    set({ GROQ_API_KEY: "g", LLM_PROVIDER: "off" });
+    expect(config.llmProviders).toEqual([]);
+    process.env = keep;
+  });
+
+  it("Whisper confidence drops for unsure or silent clips", () => {
+    expect(whisperConfidence("kal medical pe 450 kata", [{ avg_logprob: -0.1, no_speech_prob: 0.01 }])).toBeGreaterThan(0.6);
+    expect(whisperConfidence("kal medical pe 450 kata", [{ avg_logprob: -1.2, no_speech_prob: 0.1 }])).toBeLessThan(0.6);
+    expect(whisperConfidence("Thank you.", [{ avg_logprob: -0.2, no_speech_prob: 0.9 }])).toBeLessThan(0.6);
+  });
+});
