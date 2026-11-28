@@ -131,14 +131,14 @@ Goal: the demo from the brief, on a phone-sized screen, using the browser's own 
 
 > The UI talks to the server only through the contract in [`docs/API.md`](docs/API.md). The checklist below is the spec the UI must meet.
 
-- [ ] Caller screen: one big round mic button, live waveform (Web Audio analyser), transcript, big status card (green/amber/red), one-line reply
-- [ ] Call loop: tap once → greeting spoken → listens automatically → sends final transcript + confidence → speaks reply (slow rate) → listens again; 8 s silence timer starts after each reply
-- [ ] Browser speech recognition in the caller's language (`hi-IN`, `kn-IN`, `ta-IN`), switching after the first sentence
-- [ ] Transcript shows only server-redacted text; interim results are never displayed raw
-- [ ] Shop owner dashboard: escalated cases with amount, time, two-line summary, **Approve refund**; human callbacks get **Mark called**; polls every 3 s
-- [ ] Hidden dev panel (`?dev=1`): quick phrases for T1–T5, confidence slider, silence button, reset seed. For testers only; the caller never needs it.
+- [x] Caller screen: one big round mic button, live waveform (Web Audio analyser), transcript, big status card (green/amber/red), one-line reply
+- [x] Call loop: tap once → greeting spoken → listens automatically → sends final transcript + confidence → speaks reply (slow rate) → listens again; 8 s silence timer starts after each reply
+- [x] Browser speech recognition in the caller's language (`hi-IN`, `kn-IN`, `ta-IN`), switching after the first sentence
+- [x] Transcript shows only server-redacted text; interim results are never displayed raw
+- [x] Shop owner dashboard: escalated cases with amount, time, two-line summary, **Approve refund**; human callbacks get **Mark called**; polls every 3 s
+- [x] Hidden dev panel (`?dev=1`): quick phrases for T1–T5, confidence slider, silence button, reset seed. For testers only; the caller never needs it.
 
-**Exit:** each of T1–T5 can be resolved by speaking in Chrome. Backend side verified by `server/test/acceptance.test.ts`; UI side pending.
+**Exit:** backend paths verified by `server/test/acceptance.test.ts`; browser microphone and live provider checks remain for the key-enabled validation pass. The `?dev=1&manual=1` route resolves seeded cases without a microphone.
 
 ### Phase 3 — Real AI providers
 Goal: better understanding and natural Indian-language voices.
@@ -196,7 +196,7 @@ Goal: refunds and lookups against the payment gateway, the partner that hosts th
 - [x] PII: encrypt phone numbers and stored conversation/SMS text at rest when the required production key is set, 30-day retention for turns, audit log of refunds
 - [ ] Anti-impersonation: number printed only on QR stands and inside gateway SMS; caller-facing script never asks for anything secret; outbound calls always start with the shop name + last 4 digits of the transaction reference the caller already got by SMS
 - [ ] Noise: VAD + noise suppression before STT; field-test recordings from real shop counters
-- [ ] Load test: 100 concurrent calls
+- [ ] Load test: 100 concurrent calls (load harness ready; run after provider keys and pilot infrastructure are configured)
 
 ---
 

@@ -4,6 +4,8 @@ A voice helpline for money stuck in a failed UPI payment. The caller says what h
 
 - **Plan and phases:** [BUILDPLAN.md](BUILDPLAN.md)
 - **Backend API for the UI:** [docs/API.md](docs/API.md)
+- **Local setup, sign-in, and simulated data:** [docs/SETUP.md](docs/SETUP.md)
+- **Provider keys, webhooks, and remaining partner setup:** [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
 
 ## Run it
 

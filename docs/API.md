@@ -38,15 +38,26 @@ Rules the UI must keep:
 - Speech playback: if `audio` is set, play it; otherwise `speechSynthesis` with `hi-IN` / `kn-IN` / `ta-IN`, rate ≈ 0.85.
 - Recognition language: `hi-IN` until the first reply, then `Turn.lang`.
 
+## Partner sign-in
+
+The dashboard uses a six-digit code sent to the registered shop owner's phone. Without an SMS provider, the code is printed in the server terminal. The verified session is carried by an HttpOnly, SameSite Strict cookie. Set `OPERATIONS_PHONE` for an operations login that can see all shops and pilot metrics. See [SETUP.md](SETUP.md) for seeded numbers and a walkthrough.
+
+| method | path | body | returns |
+|---|---|---|---|
+| POST | `/api/auth/request` | `{ phone }` | `{ ok: true }` |
+| POST | `/api/auth/verify` | `{ phone, code }` | `{ phone, role }` and session cookie |
+| GET | `/api/auth/me` | | `{ phone, role }` or 401 |
+| POST | `/api/auth/logout` | | `{ ok: true }` and clears cookie |
+
 ## Shop owner dashboard
 
 | method | path | returns |
 |---|---|---|
-| GET | `/api/cases` | `Case[]` (open first) |
+| GET | `/api/cases` | `Case[]` (open first; scoped to the signed-in owner's shops) |
 | POST | `/api/cases/:id/approve` | refunds via Razorpay (or mock) and SMSes the caller. `REFUND_APPROVAL` cases only. 409 if not open |
 | POST | `/api/cases/:id/called` | marks `HUMAN_CALLBACK` as CALLED, others as CLOSED |
-| GET | `/api/metrics` | `{ calls, answered, answeredUnder2Min, avgSecondsToAnswer, neededHuman }` |
-| GET | `/api/transactions`, `/api/refunds`, `/api/sms` | debug lists |
+| GET | `/api/metrics` | Pilot metrics (operations login only) |
+| GET | `/api/transactions`, `/api/refunds`, `/api/sms` | debug lists (operations login only) |
 | POST | `/api/dev/reset` | re-seed T1–T5 relative to now |
 
 ```ts
