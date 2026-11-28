@@ -13,6 +13,7 @@ import { CARD_KEYS, cap, categoryLabel, disambiguation, t } from "./replies.js";
 import { screen } from "./sensitive.js";
 import { bankDelaySummary, humanSummary, refundApprovalSummary } from "./summary.js";
 import type { Extraction, Lang, SessionState, Slots, Transaction, TurnInput, TurnOutput, YesNoQuestion } from "./types.js";
+import { restoreSession, saveSession } from "../session-store.js";
 
 export const LOW_CONFIDENCE = 0.6;
 const GUIDE_STEPS = 4;
@@ -32,6 +33,14 @@ interface Step {
 
 export function getSession(id: string): SessionState | undefined {
   return sessions.get(id);
+}
+
+export async function loadSession(id: string): Promise<SessionState | undefined> {
+  const local = sessions.get(id);
+  if (local) return local;
+  const restored = await restoreSession(id);
+  if (restored) sessions.set(id, restored);
+  return restored ?? undefined;
 }
 
 export async function startSession(opts: {
@@ -74,10 +83,20 @@ export async function startSession(opts: {
     const res = await resolve(s, txn);
     step = { ...res, lines: [intro, ...res.lines] };
   }
-  return { session: s, out: finish(s, step, "") };
+  const out = finish(s, step, "");
+  await saveSession(s);
+  return { session: s, out };
 }
 
 export async function handleTurn(sessionId: string, input: TurnInput): Promise<TurnOutput> {
+  await loadSession(sessionId);
+  const output = await handleTurnInternal(sessionId, input);
+  const current = sessions.get(sessionId);
+  if (current) await saveSession(current);
+  return output;
+}
+
+async function handleTurnInternal(sessionId: string, input: TurnInput): Promise<TurnOutput> {
   const s = sessions.get(sessionId);
   if (!s) throw new Error("unknown session");
   if (s.ended) return finish(s, { lines: [t(s.lang, "goodbye")], end: true }, "");

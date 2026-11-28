@@ -4,7 +4,7 @@ import multer from "multer";
 import { config, providerModes } from "../config.js";
 import { allTxns, auditRefund, callTurns, getCase, getTxn, listCases, listCasesForOwner, listRefunds, listShops, listSms, metrics, ownerForCase, resolveCase } from "../db.js";
 import { auth, isOperator, requireOwner } from "./auth.js";
-import { getSession, handleTurn, startSession } from "../engine/engine.js";
+import { handleTurn, loadSession, startSession } from "../engine/engine.js";
 import { t } from "../engine/replies.js";
 import { screen } from "../engine/sensitive.js";
 import type { Lang, TurnOutput } from "../engine/types.js";
@@ -38,7 +38,7 @@ api.post("/session", async (req, res) => {
 });
 
 api.post("/session/:id/turn", async (req, res) => {
-  if (!getSession(req.params.id)) return res.status(404).json({ error: "session not found" });
+  if (!await loadSession(req.params.id)) return res.status(404).json({ error: "session not found" });
   const { text, confidence, language, silence } = req.body ?? {};
   const out = await handleTurn(req.params.id, {
     text: typeof text === "string" ? text : "",
@@ -51,7 +51,7 @@ api.post("/session/:id/turn", async (req, res) => {
 
 /** Browser records the caller; Sarvam (or Groq Whisper) transcribes it and detects Hindi / Kannada / Tamil. */
 api.post("/session/:id/audio", upload.single("audio"), async (req, res) => {
-  const s = getSession(req.params.id);
+  const s = await loadSession(req.params.id);
   if (!s) return res.status(404).json({ error: "session not found" });
   if (!req.file) return res.status(400).json({ error: "no audio" });
   try {
@@ -66,9 +66,9 @@ api.post("/session/:id/audio", upload.single("audio"), async (req, res) => {
 });
 
 /** For the dev panel: the redacted transcript of a call. */
-api.get("/session/:id/turns", requireOwner, (req, res) => {
+api.get("/session/:id/turns", requireOwner, async (req, res) => {
   if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
-  const s = getSession(req.params.id);
+  const s = await loadSession(req.params.id);
   if (!s) return res.status(404).json({ error: "session not found" });
   res.json(callTurns(s.callId));
 });

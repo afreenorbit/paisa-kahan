@@ -59,6 +59,17 @@ export async function sendSms(phone: string, body: string): Promise<{ provider: 
 /** Outbound call that starts our voice flow in callback mode for one transaction. */
 export async function placeCallback(phone: string, txnId: string): Promise<{ provider: string; id: string | null }> {
   const to = toE164(phone);
+  if (config.exotelEnabled && to) {
+    const form = new URLSearchParams({ From: to, CallerId: config.exotelPhone, Url: config.exotelFlowUrl, CallType: "trans" });
+    const response = await fetch(`https://api.in.exotel.com/v1/Accounts/${encodeURIComponent(config.exotelSid)}/Calls/connect.json`, {
+      method: "POST", signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Basic ${Buffer.from(`${config.exotelKey}:${config.exotelToken}`).toString("base64")}`,
+        "content-type": "application/x-www-form-urlencoded" }, body: form,
+    });
+    const result = await response.json() as { Call?: { Sid?: string }; error?: string };
+    if (!response.ok) throw new Error(result.error || `Exotel HTTP ${response.status}`);
+    return { provider: "exotel", id: result.Call?.Sid ?? null };
+  }
   if (!config.twilioEnabled || !to || !config.publicBaseUrl) {
     console.log(`[voice] would call ${phone} back about ${txnId} (twilio ${config.twilioEnabled ? "on" : "off"}, public url ${config.publicBaseUrl || "unset"})`);
     return { provider: "off", id: null };

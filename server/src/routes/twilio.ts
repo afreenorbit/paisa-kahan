@@ -3,7 +3,8 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { config } from "../config.js";
 import { createCase, getTxn, recordArrivalReply } from "../db.js";
-import { getSession, handleTurn, startSession } from "../engine/engine.js";
+import { handleTurn, loadSession, startSession } from "../engine/engine.js";
+import { clearWhatsappSession, saveSession, saveWhatsappSession, whatsappSessionFor } from "../session-store.js";
 import { t } from "../engine/replies.js";
 import { LANG_BCP47, type Lang, type TurnOutput } from "../engine/types.js";
 import { synthesize, transcribe } from "../providers/speech.js";
@@ -62,7 +63,7 @@ twilioRouter.post("/voice", async (req, res) => {
 
 twilioRouter.post("/gather", async (req, res) => {
   const callSid = String(req.body.CallSid ?? "");
-  const s = getSession(callSid);
+  const s = await loadSession(callSid);
   if (!s) {
     // Server restarted mid-call: start over politely.
     const { out } = await startSession({ id: callSid, channel: "phone", callerPhone: config.demoPhoneOverride || fromE164(String(req.body.From ?? "")) });
@@ -73,6 +74,7 @@ twilioRouter.post("/gather", async (req, res) => {
   if (pick[digit]) {
     s.lang = pick[digit];
     s.langLocked = true;
+    await saveSession(s);
     const out: TurnOutput = { reply: t(s.lang, "again"), lang: s.lang, card: s.card, cardTitle: "", transcript: "", phase: s.phase, ended: false, events: [] };
     return res.type("text/xml").send(await twiml(out));
   }
@@ -113,10 +115,13 @@ twilioRouter.post("/whatsapp", async (req, res) => {
   }
   try {
     let entry = whatsappSessions.get(from);
-    if (!entry || Date.now() - entry.touchedAt > 20 * 60000 || !getSession(entry.sessionId)) {
+    const redisId = await whatsappSessionFor(from);
+    if (redisId && (!entry || entry.sessionId !== redisId)) entry = { sessionId: redisId, touchedAt: Date.now() };
+    if (!entry || Date.now() - entry.touchedAt > 20 * 60000 || !await loadSession(entry.sessionId)) {
       const started = await startSession({ channel: "web", callerPhone: phone });
       entry = { sessionId: started.session.id, touchedAt: Date.now() };
       whatsappSessions.set(from, entry);
+      await saveWhatsappSession(from, entry.sessionId);
     }
     const mediaUrl = String(req.body.MediaUrl0 ?? "");
     let out: TurnOutput;
@@ -127,13 +132,14 @@ twilioRouter.post("/whatsapp", async (req, res) => {
       if (!downloaded.ok) throw new Error(`media download failed: ${downloaded.status}`);
       const audio = Buffer.from(await downloaded.arrayBuffer());
       if (audio.length > 5 * 1024 * 1024) throw new Error("voice note too large");
-      const stt = await transcribe(audio, downloaded.headers.get("content-type") || String(req.body.MediaContentType0 || "audio/ogg"), getSession(entry.sessionId)?.lang ?? null);
+      const stt = await transcribe(audio, downloaded.headers.get("content-type") || String(req.body.MediaContentType0 || "audio/ogg"), (await loadSession(entry.sessionId))?.lang ?? null);
       out = await handleTurn(entry.sessionId, { text: stt.text, confidence: stt.confidence, language: stt.language, silence: !stt.text.trim() });
     } else {
       out = await handleTurn(entry.sessionId, { text: String(req.body.Body ?? ""), confidence: 0.95 });
     }
     entry.touchedAt = Date.now();
-    if (out.ended) whatsappSessions.delete(from);
+    if (out.ended) { whatsappSessions.delete(from); await clearWhatsappSession(from); }
+    else await saveWhatsappSession(from, entry.sessionId);
     const clip = await synthesize(out.reply, out.lang);
     const message = clip ? `<Message><Body>${xml(out.reply)}</Body><Media>${config.publicBaseUrl}/audio/${clip.id}.mp3</Media></Message>` : `<Message>${xml(out.reply)}</Message>`;
     res.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response>${message}</Response>`);

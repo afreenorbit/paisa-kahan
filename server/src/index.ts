@@ -10,8 +10,10 @@ import { razorpayRouter } from "./routes/razorpay.js";
 import { twilioRouter } from "./routes/twilio.js";
 import { startScheduler } from "./scheduler.js";
 import { seed } from "./seed.js";
+import { initSessionStore } from "./session-store.js";
 
 openDb();
+await initSessionStore();
 if (process.env.SEED_ON_START !== "off") seed();
 
 const app = express();
