@@ -162,7 +162,7 @@ Goal: call a real number from a keypad phone.
 - [x] Caller ID → payer phone (`+91XXXXXXXXXX` → 10 digits); `DEMO_PHONE_OVERRIDE` maps any caller to 9000000001 for demos
 - [x] SMS via Twilio Messages API (reference number, callback number), console fallback
 - [x] Outbound callback (`calls.create`) from the deadline scheduler
-- [ ] Later: WhatsApp voice notes (Twilio WhatsApp sender → media URL → Sarvam STT → engine → Sarvam TTS audio reply)
+- [x] WhatsApp voice notes (Twilio WhatsApp sender → media URL → Sarvam or Groq STT → engine → Sarvam TTS audio reply). Live provider validation waits for keys.
 
 **India go-live note.** Twilio cannot easily give us an Indian local number, and transactional SMS in India needs DLT registration (entity, header, template IDs). For the Bengaluru pilot we keep the `voice` and `sms` interfaces and add an **Exotel** (or Plivo) voice adapter and an **MSG91** SMS adapter with DLT templates. Twilio is used for development with a verified test number.
 
@@ -176,7 +176,8 @@ Goal: refunds and lookups against the payment gateway, the partner that hosts th
 - [x] Refunds: `payments.refund(paymentId, {amount, speed: "optimum", receipt, notes})` for ≤ Rs 500 on the call and for owner-approved cases. Mock provider records the refund locally when keys are absent.
 - [x] Webhook `/webhooks/razorpay`: HMAC-SHA256 signature check on the raw body; `refund.processed` / `refund.failed` update our refund + transaction rows
 - [x] Gateway sync (`gateway.ts`): pull recent payments for the merchant, match by `contact` (payer phone) and map to our statuses: `failed` after a customer-reported debit → `DEBITED_NOT_RECEIVED`; `captured` with an order marked failed in `notes` → `RECEIVED_ORDER_FAILED`; `captured` otherwise → `SUCCESS`. Seed data is used when sync is off.
-- [ ] Later: Razorpay Route/linked accounts so each shop's refunds come from its own balance; idempotency keys per case.
+- [ ] Razorpay Route/linked accounts so each shop's refunds come from its own balance (requires partner account mapping and Route activation).
+- [x] Stable idempotency key per transaction for refund retries, persisted before calling Razorpay.
 
 **Status:** refund, webhook and sync code built; live refunds need `RAZORPAY_TEST_PAYMENT_T2/T3` set to real test-mode payment ids.
 

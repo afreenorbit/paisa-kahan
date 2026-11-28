@@ -6,7 +6,7 @@ import { createCase, getTxn, recordArrivalReply } from "../db.js";
 import { getSession, handleTurn, startSession } from "../engine/engine.js";
 import { t } from "../engine/replies.js";
 import { LANG_BCP47, type Lang, type TurnOutput } from "../engine/types.js";
-import { synthesize } from "../providers/speech.js";
+import { synthesize, transcribe } from "../providers/speech.js";
 import { fromE164, validateTwilioSignature } from "../providers/telephony.js";
 
 export const twilioRouter = Router();
@@ -100,4 +100,45 @@ twilioRouter.post("/sms", (req, res) => {
     } else reply = "Paisa Kahan: We could not find an open follow-up for this number. Please call our helpline.";
   }
   res.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${xml(reply)}</Message></Response>`);
+});
+
+const whatsappSessions = new Map<string, { sessionId: string; touchedAt: number }>();
+
+/** WhatsApp voice notes use the same dialogue engine as web and phone calls. */
+twilioRouter.post("/whatsapp", async (req, res) => {
+  const from = String(req.body.From ?? "");
+  const phone = config.demoPhoneOverride || fromE164(from);
+  if (!phone || !config.twilioEnabled || !config.publicBaseUrl || !config.sttProviders.length) {
+    return res.type("text/xml").send(`<?xml version="1.0"?><Response><Message>Voice-note help is not available right now. Please call our helpline.</Message></Response>`);
+  }
+  try {
+    let entry = whatsappSessions.get(from);
+    if (!entry || Date.now() - entry.touchedAt > 20 * 60000 || !getSession(entry.sessionId)) {
+      const started = await startSession({ channel: "web", callerPhone: phone });
+      entry = { sessionId: started.session.id, touchedAt: Date.now() };
+      whatsappSessions.set(from, entry);
+    }
+    const mediaUrl = String(req.body.MediaUrl0 ?? "");
+    let out: TurnOutput;
+    if (Number(req.body.NumMedia ?? 0) > 0 && mediaUrl) {
+      const url = new URL(mediaUrl);
+      if (url.protocol !== "https:" || !(url.hostname === "twilio.com" || url.hostname.endsWith(".twilio.com"))) throw new Error("unexpected media host");
+      const downloaded = await fetch(url, { redirect: "error", headers: { Authorization: `Basic ${Buffer.from(`${config.twilioSid}:${config.twilioToken}`).toString("base64")}` }, signal: AbortSignal.timeout(15000) });
+      if (!downloaded.ok) throw new Error(`media download failed: ${downloaded.status}`);
+      const audio = Buffer.from(await downloaded.arrayBuffer());
+      if (audio.length > 5 * 1024 * 1024) throw new Error("voice note too large");
+      const stt = await transcribe(audio, downloaded.headers.get("content-type") || String(req.body.MediaContentType0 || "audio/ogg"), getSession(entry.sessionId)?.lang ?? null);
+      out = await handleTurn(entry.sessionId, { text: stt.text, confidence: stt.confidence, language: stt.language, silence: !stt.text.trim() });
+    } else {
+      out = await handleTurn(entry.sessionId, { text: String(req.body.Body ?? ""), confidence: 0.95 });
+    }
+    entry.touchedAt = Date.now();
+    if (out.ended) whatsappSessions.delete(from);
+    const clip = await synthesize(out.reply, out.lang);
+    const message = clip ? `<Message><Body>${xml(out.reply)}</Body><Media>${config.publicBaseUrl}/audio/${clip.id}.mp3</Media></Message>` : `<Message>${xml(out.reply)}</Message>`;
+    res.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response>${message}</Response>`);
+  } catch (error) {
+    console.warn(`[whatsapp] ${(error as Error).message}`);
+    res.type("text/xml").send(`<?xml version="1.0"?><Response><Message>Sorry, I could not hear that note. Please send it again or call our helpline.</Message></Response>`);
+  }
 });

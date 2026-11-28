@@ -35,6 +35,9 @@ export const config = {
   get twilioToken() { return env("TWILIO_AUTH_TOKEN"); },
   get twilioNumber() { return env("TWILIO_PHONE_NUMBER"); },
   get twilioEnabled() { return !!(env("TWILIO_ACCOUNT_SID") && env("TWILIO_AUTH_TOKEN") && env("TWILIO_PHONE_NUMBER")); },
+  get msg91Key() { return env("MSG91_AUTH_KEY"); },
+  get msg91Template() { return env("MSG91_TEMPLATE_ID"); },
+  get msg91Enabled() { return !!(this.msg91Key && this.msg91Template); },
 
   get razorpayKeyId() { return env("RAZORPAY_KEY_ID"); },
   get razorpaySecret() { return env("RAZORPAY_KEY_SECRET"); },
@@ -68,7 +71,7 @@ export function providerModes() {
     llm: config.llmProviders.length ? `${config.llmProviders.map((p) => LLM_LABEL[p]()).join(" → ")} → rules` : "rules only",
     stt: config.sttProviders.length ? config.sttProviders.map((p) => STT_LABEL[p]()).join(" → ") : "browser",
     tts: config.sarvamEnabled ? `sarvam bulbul:v3 (${config.sarvamSpeaker})` : "browser",
-    sms: config.twilioEnabled ? "twilio" : "console",
+    sms: config.msg91Enabled ? "msg91" : config.twilioEnabled ? "twilio" : "console",
     voice: config.twilioEnabled ? "twilio" : "off",
     refunds: config.razorpayEnabled ? "razorpay" : "mock",
     gateway: config.gatewaySync && config.razorpayEnabled ? "razorpay sync" : "seed data",

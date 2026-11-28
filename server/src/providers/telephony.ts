@@ -29,6 +29,19 @@ export function fromE164(phone: string): string {
 
 export async function sendSms(phone: string, body: string): Promise<{ provider: string; id: string | null }> {
   const to = toE164(phone);
+  if (config.msg91Enabled && to) {
+    try {
+      const response = await fetch("https://control.msg91.com/api/v5/flow", {
+        method: "POST", signal: AbortSignal.timeout(10000),
+        headers: { authkey: config.msg91Key, "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ template_id: config.msg91Template, short_url: "0", recipients: [{ mobiles: to.replace(/\D/g, ""), VAR1: body }] }),
+      });
+      const result = await response.json() as { type?: string; message?: string; request_id?: string };
+      if (!response.ok || result.type === "error") throw new Error(result.message || `HTTP ${response.status}`);
+      logSms(phone, body, "msg91", result.request_id ?? null);
+      return { provider: "msg91", id: result.request_id ?? null };
+    } catch (err) { console.warn(`[sms] msg91 failed: ${(err as Error).message}`); }
+  }
   if (config.twilioEnabled && to) {
     try {
       const msg = await getClient().messages.create({ to, from: config.twilioNumber, body });

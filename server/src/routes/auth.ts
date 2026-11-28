@@ -30,7 +30,7 @@ auth.post("/request", async (req, res) => {
   const phone = normalPhone(req.body?.phone);
   // Same response for unknown numbers so the endpoint cannot enumerate shop owners.
   if (!/^[6-9]\d{9}$/.test(phone)) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  if (process.env.NODE_ENV === "production" && !config.twilioEnabled) return res.status(503).json({ error: "Partner SMS sign-in is not configured." });
+  if (process.env.NODE_ENV === "production" && !config.twilioEnabled && !config.msg91Enabled) return res.status(503).json({ error: "Partner SMS sign-in is not configured." });
   if (!isShopOwner(phone) && !isOperator(phone)) return res.json({ ok: true });
   const previous = getOtp(phone);
   if (previous && Date.now() - previous.requested_at < 60000) return res.status(429).json({ error: "Please wait a minute before requesting another code." });

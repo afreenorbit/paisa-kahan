@@ -3,7 +3,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import Razorpay from "razorpay";
 import { config } from "../config.js";
-import { insertRefund, insertTxn, listShops, setTxnStatus, upsertShop } from "../db.js";
+import { completeRefundClaim, insertRefund, insertTxn, listShops, refundClaim, setTxnStatus, upsertShop } from "../db.js";
 import type { Transaction, TxnStatus } from "../engine/types.js";
 import { now } from "../time.js";
 
@@ -21,21 +21,33 @@ export interface RefundResult {
 }
 
 export async function issueRefund(txn: Transaction, reason: string): Promise<RefundResult> {
+  const claim = refundClaim(txn.id, reason);
   const real = config.razorpayEnabled && txn.gatewayPaymentId && !txn.gatewayPaymentId.startsWith("pay_demo");
+  if (claim.status === "submitted") return { ok: true, provider: real ? "razorpay" : "mock", refundId: claim.provider_refund_id };
   if (!real) {
-    const refundId = `rfnd_mock_${txn.id}_${now().toString(36)}`;
+    const refundId = `rfnd_mock_${txn.id}_${claim.idempotency_key.slice(0, 8)}`;
     insertRefund({ txnId: txn.id, amount: txn.amount, provider: "mock", providerRefundId: refundId, status: "processed" });
+    completeRefundClaim(txn.id, refundId);
     setTxnStatus(txn.id, "REFUNDED");
     return { ok: true, provider: "mock", refundId };
   }
   try {
-    const refund = await getRzp().payments.refund(txn.gatewayPaymentId!, {
+    const payload = {
       amount: txn.amount * 100, // paise
       speed: "optimum", // instant where the bank supports it, normal otherwise
-      receipt: `pk_${txn.id}_${now().toString(36)}`.slice(0, 40),
-      notes: { source: "paisa-kahan", txn: txn.id, reason },
+      receipt: `pk_${claim.idempotency_key.replace(/-/g, "")}`.slice(0, 40),
+      notes: { source: "paisa-kahan", txn: txn.id, reason: claim.reason },
+    };
+    const response = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(txn.gatewayPaymentId!)}/refund`, {
+      method: "POST", signal: AbortSignal.timeout(15000),
+      headers: { Authorization: `Basic ${Buffer.from(`${config.razorpayKeyId}:${config.razorpaySecret}`).toString("base64")}`,
+        "content-type": "application/json", "X-Refund-Idempotency": claim.idempotency_key },
+      body: JSON.stringify(payload),
     });
+    const refund = await response.json() as { id?: string; status?: string; error?: { description?: string } };
+    if (!response.ok || !refund.id) throw new Error(refund.error?.description || `HTTP ${response.status}`);
     insertRefund({ txnId: txn.id, amount: txn.amount, provider: "razorpay", providerRefundId: refund.id, status: refund.status ?? "pending" });
+    completeRefundClaim(txn.id, refund.id);
     setTxnStatus(txn.id, "REFUNDED");
     return { ok: true, provider: "razorpay", refundId: refund.id };
   } catch (err: any) {

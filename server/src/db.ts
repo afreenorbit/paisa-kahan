@@ -60,6 +60,10 @@ export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): Dat
       actor_phone TEXT NOT NULL, action TEXT NOT NULL, provider_refund_id TEXT,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS refund_claims (
+      txn_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL, reason TEXT NOT NULL,
+      status TEXT NOT NULL, provider_refund_id TEXT
+    );
     CREATE TABLE IF NOT EXISTS arrival_followups (
       txn_id TEXT PRIMARY KEY, payer_phone TEXT NOT NULL, due_at INTEGER NOT NULL,
       sent_at INTEGER, confirmed_at INTEGER, arrived INTEGER
@@ -337,6 +341,15 @@ export function auditRefund(caseId: string | null, txnId: string, actorPhone: st
   getDb().prepare(`INSERT INTO refund_audit (case_id, txn_id, actor_phone, action, provider_refund_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`).run(caseId, txnId, actorPhone, action, providerRefundId, now());
 }
 
+export function refundClaim(txnId: string, reason: string): { idempotency_key: string; reason: string; status: string; provider_refund_id: string | null } {
+  const d = getDb();
+  d.prepare(`INSERT OR IGNORE INTO refund_claims (txn_id, idempotency_key, reason, status) VALUES (?, ?, ?, 'pending')`).run(txnId, randomUUID(), reason);
+  return d.prepare(`SELECT idempotency_key, reason, status, provider_refund_id FROM refund_claims WHERE txn_id=?`).get(txnId) as any;
+}
+export function completeRefundClaim(txnId: string, refundId: string): void {
+  getDb().prepare(`UPDATE refund_claims SET status='submitted', provider_refund_id=? WHERE txn_id=?`).run(refundId, txnId);
+}
+
 export function resolveCase(id: string, status: CaseStatus): void {
   getDb().prepare(`UPDATE cases SET status = ?, resolved_at = ? WHERE id = ?`).run(status, now(), id);
 }
@@ -368,5 +381,5 @@ export function listSms(): any[] {
 }
 
 export function wipe(): void {
-  getDb().exec(`DELETE FROM turns; DELETE FROM calls; DELETE FROM cases; DELETE FROM refunds; DELETE FROM sms_log; DELETE FROM arrival_followups; DELETE FROM refund_audit; DELETE FROM transactions; DELETE FROM shops;`);
+  getDb().exec(`DELETE FROM turns; DELETE FROM calls; DELETE FROM cases; DELETE FROM refunds; DELETE FROM refund_claims; DELETE FROM sms_log; DELETE FROM arrival_followups; DELETE FROM refund_audit; DELETE FROM transactions; DELETE FROM shops;`);
 }

@@ -38,6 +38,10 @@ The partner dashboard at `/dashboard` uses a six-digit SMS sign-in code sent onl
 
 For the seven-day "did it arrive?" follow-up, also point the number's Messaging webhook to `POST {PUBLIC_BASE_URL}/twilio/sms`. The operations login can see answer time, share resolved without a person, possible repeat payments avoided, and confirmed arrival at `/dashboard/metrics`.
 
+WhatsApp voice notes use `POST {PUBLIC_BASE_URL}/twilio/whatsapp` as the Twilio WhatsApp sender's inbound webhook. They need Twilio, a server-side STT provider (Sarvam or Groq), and a public HTTPS URL. If Sarvam TTS is configured, the reply includes a voice clip.
+
+For India SMS delivery, set `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID` after configuring a matching approved DLT template in MSG91. The template must have a `VAR1` slot for the message body. Without these values, Twilio or the console fallback remains in use. Razorpay refunds use a persisted idempotency key so a retry sends the same request.
+
 For an India pilot, replace Twilio with an Indian voice provider (Exotel / Plivo) and DLT-registered SMS (MSG91); see BUILDPLAN Phase 4.
 
 ### Refunds with Razorpay test mode
