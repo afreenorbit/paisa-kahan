@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { ArrowRight, AudioLines, Check, ChevronDown, CircleHelp, Headphones, LockKeyhole, Mic, PhoneOff, RotateCcw, ShieldCheck, Volume2 } from "lucide-react";
+import { api } from "../lib/api";
 import { useCall } from "./useCall";
 import type { CardColour } from "../lib/api";
 
 const phrases = [
-  { title: "Bank reversal", text: "Kal shaam medical store pe 450 rupaye kate" },
-  { title: "Small refund", text: "Kirana dukaan mein 120 rupaye kate" },
-  { title: "Owner review", text: "Mobile shop pe 1800 rupaye kate" },
-  { title: "Bank delay", text: "Bakery mein 450 rupaye kate the" },
-  { title: "Successful payment", text: "Medical store pe 200 rupaye bheje" },
+  { title: "T1 · Bank reversal", text: "Kal shaam medical store pe 450 rupaye kate" },
+  { title: "T2 · Small refund", text: "Aaj Ravi kirana mein 120 rupaye kate" },
+  { title: "T3 · Owner review", text: "Parson Lakshmi mobile shop pe 2400 rupaye kate" },
+  { title: "T4 · Successful payment", text: "Kal raat Ganesh bakery mein 450 rupaye diye" },
+  { title: "T5 · Bank delay", text: "Ek hafte pehle Ravi kirana pe 300 rupaye kate" },
 ];
 
 function timeLabel(seconds: number) { return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; }
@@ -67,4 +68,4 @@ export default function CallerScreen() {
   </main>;
 }
 
-async function apiReset() { const { api } = await import("../lib/api"); try { await api.reset(); } catch { /* available only when the server enables demo routes */ } }
+async function apiReset() { try { await api.reset(); } catch { /* available only when the server enables demo routes */ } }

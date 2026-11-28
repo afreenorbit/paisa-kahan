@@ -18,7 +18,7 @@ function CaseCard({ item, busy, onAction }: { item: CaseRow; busy: boolean; onAc
   return <article className="case-card">
     <div className="case-head"><span className={`kind-pill tone-${kind.tone}`}><Icon size={15} />{kind.label}</span><span className="case-id">{item.id}</span></div>
     <div className="case-content"><div><span className="case-shop">{item.shopName || "Payment case"}</span><h3>{item.summaryLine1}</h3><p>{item.summaryLine2}</p></div><strong className="case-amount">{rupees(item.amount)}</strong></div>
-    <div className="case-foot"><div className="case-meta"><span><Clock3 size={14} />{dateTime(item.createdAt)}</span><span>{item.callerPhone ? `•••• ${item.callerPhone.slice(-4)}` : ""}</span></div>{isOpen ? <button className="case-action" onClick={() => onAction(item)} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : item.kind === "REFUND_APPROVAL" ? <Check size={17} /> : <PhoneCall size={16} />}{item.kind === "REFUND_APPROVAL" ? "Approve refund" : "Mark called"}</button> : <span className="resolved-pill"><CheckCircle2 size={15} />{item.status === "REFUNDED" ? "Refunded" : item.status === "CALLED" ? "Called" : "Closed"}</span>}</div>
+    <div className="case-foot"><div className="case-meta"><span><Clock3 size={14} />{dateTime(item.createdAt)}</span><span>{item.callerPhone ? `•••• ${item.callerPhone.slice(-4)}` : ""}</span></div>{isOpen ? <button className="case-action" onClick={() => onAction(item)} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : item.kind === "REFUND_APPROVAL" ? <Check size={17} /> : item.kind === "BANK_DELAY" ? <Check size={17} /> : <PhoneCall size={16} />}{item.kind === "REFUND_APPROVAL" ? "Approve refund" : item.kind === "BANK_DELAY" ? "Mark reviewed" : "Mark called"}</button> : <span className="resolved-pill"><CheckCircle2 size={15} />{item.status === "REFUNDED" ? "Refunded" : item.status === "CALLED" ? "Called" : "Closed"}</span>}</div>
   </article>;
 }
 
@@ -49,7 +49,7 @@ export default function Dashboard() {
     try {
       if (item.kind === "REFUND_APPROVAL") await api.approve(item.id);
       else await api.markCalled(item.id);
-      setToast(item.kind === "REFUND_APPROVAL" ? "Refund approved successfully" : "Call marked complete");
+      setToast(item.kind === "REFUND_APPROVAL" ? "Refund approved successfully" : item.kind === "BANK_DELAY" ? "Case marked reviewed" : "Call marked complete");
       await refresh();
     } catch (cause) { setToast(cause instanceof Error ? cause.message : "Action failed. Try again."); }
     finally { setBusy(null); }
