@@ -2,7 +2,8 @@
 import { Router } from "express";
 import multer from "multer";
 import { config, providerModes } from "../config.js";
-import { allTxns, callTurns, getCase, getTxn, listCases, listRefunds, listShops, listSms, metrics, resolveCase } from "../db.js";
+import { allTxns, auditRefund, callTurns, getCase, getTxn, listCases, listCasesForOwner, listRefunds, listShops, listSms, metrics, ownerForCase, resolveCase } from "../db.js";
+import { auth, isOperator, requireOwner } from "./auth.js";
 import { getSession, handleTurn, startSession } from "../engine/engine.js";
 import { t } from "../engine/replies.js";
 import { screen } from "../engine/sensitive.js";
@@ -22,6 +23,7 @@ async function withAudio(out: TurnOutput) {
 }
 
 export const api = Router();
+api.use("/auth", auth);
 
 // serverStt: true → record audio and POST it to /session/:id/audio; false → use browser speech recognition.
 api.get("/health", (_req, res) => res.json({ ok: true, serverStt: config.sttProviders.length > 0, providers: providerModes() }));
@@ -64,7 +66,8 @@ api.post("/session/:id/audio", upload.single("audio"), async (req, res) => {
 });
 
 /** For the dev panel: the redacted transcript of a call. */
-api.get("/session/:id/turns", (req, res) => {
+api.get("/session/:id/turns", requireOwner, (req, res) => {
+  if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
   const s = getSession(req.params.id);
   if (!s) return res.status(404).json({ error: "session not found" });
   res.json(callTurns(s.callId));
@@ -72,17 +75,23 @@ api.get("/session/:id/turns", (req, res) => {
 
 // ---------------- dashboard ----------------
 
-api.get("/cases", (_req, res) => {
-  res.json(listCases().map((c) => ({ ...c, when: c.paidAt ? dashboardWhen(c.paidAt) : null, createdWhen: dashboardWhen(c.createdAt) })));
+api.get("/cases", requireOwner, (_req, res) => {
+  const phone = res.locals.actorPhone as string;
+  const rows = isOperator(phone) ? listCases() : listCasesForOwner(phone);
+  res.json(rows.map((c) => ({ ...c, when: c.paidAt ? dashboardWhen(c.paidAt) : null, createdWhen: dashboardWhen(c.createdAt) })));
 });
 
-api.post("/cases/:id/approve", async (req, res) => {
+api.post("/cases/:id/approve", requireOwner, async (req, res) => {
   const c = getCase(req.params.id);
   if (!c) return res.status(404).json({ error: "case not found" });
+  const actorPhone = res.locals.actorPhone as string;
+  if (!isOperator(actorPhone) && ownerForCase(c.id) !== actorPhone) return res.status(403).json({ error: "This case belongs to another shop." });
+  if (c.kind !== "REFUND_APPROVAL") return res.status(400).json({ error: "This case does not need a refund approval." });
   if (c.status !== "OPEN") return res.status(409).json({ error: `case is ${c.status}` });
   if (!c.txnId) return res.status(400).json({ error: "case has no transaction" });
   const txn = getTxn(c.txnId)!;
   const r = await issueRefund(txn, `approved by shop owner, case ${c.id}`);
+  auditRefund(c.id, txn.id, actorPhone, r.ok ? "approved" : "failed", r.refundId);
   if (!r.ok) return res.status(502).json({ error: r.error ?? "refund failed" });
   resolveCase(c.id, "REFUNDED");
   const lang = (c.language ?? "hi") as Lang;
@@ -90,23 +99,41 @@ api.post("/cases/:id/approve", async (req, res) => {
   res.json({ ok: true, refund: r, case: getCase(c.id) });
 });
 
-api.post("/cases/:id/called", (req, res) => {
+api.post("/cases/:id/called", requireOwner, (req, res) => {
   const c = getCase(req.params.id);
   if (!c) return res.status(404).json({ error: "case not found" });
+  const actorPhone = res.locals.actorPhone as string;
+  if (!isOperator(actorPhone) && ownerForCase(c.id) !== actorPhone) return res.status(403).json({ error: "This case belongs to another shop." });
   resolveCase(c.id, c.kind === "HUMAN_CALLBACK" ? "CALLED" : "CLOSED");
   res.json({ ok: true, case: getCase(c.id) });
 });
 
-api.get("/transactions", (_req, res) => res.json(allTxns().map((x) => ({ ...x, when: dashboardWhen(x.paidAt) }))));
-api.get("/refunds", (_req, res) => res.json(listRefunds()));
-api.get("/sms", (_req, res) => res.json(listSms()));
-api.get("/metrics", (_req, res) => res.json(metrics()));
+api.get("/transactions", requireOwner, (_req, res) => {
+  if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
+  res.json(allTxns().map((x) => ({ ...x, when: dashboardWhen(x.paidAt) })));
+});
+api.get("/refunds", requireOwner, (_req, res) => {
+  if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
+  res.json(listRefunds());
+});
+api.get("/sms", requireOwner, (_req, res) => {
+  if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
+  res.json(listSms());
+});
+api.get("/metrics", requireOwner, (_req, res) => {
+  if (!isOperator(res.locals.actorPhone)) return res.status(403).json({ error: "Operations only." });
+  res.json(metrics());
+});
 
 api.post("/dev/reset", (_req, res) => {
+  if (process.env.NODE_ENV === "production") return res.status(404).json({ error: "Not found." });
   seed();
   res.json({ ok: true });
 });
 
 /** Lets the dev panel check what the guard would do, without starting a call. */
-api.post("/dev/screen", (req, res) => res.json(screen(String(req.body?.text ?? ""))));
+api.post("/dev/screen", (req, res) => {
+  if (process.env.NODE_ENV === "production") return res.status(404).json({ error: "Not found." });
+  res.json(screen(String(req.body?.text ?? "")));
+});
 

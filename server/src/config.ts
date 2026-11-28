@@ -5,6 +5,7 @@ export const config = {
   get port() { return Number(env("PORT") || 8787); },
   get publicBaseUrl() { return env("PUBLIC_BASE_URL").replace(/\/$/, ""); },
   get callbackNumber() { return env("CALLBACK_NUMBER") || "1800-000-0000"; },
+  get operationsPhone() { return env("OPERATIONS_PHONE"); },
   get demoPhoneOverride() { return env("DEMO_PHONE_OVERRIDE"); },
   /** Real number that demo callbacks/SMS for the fake seed phone 9000000001 are routed to. */
   get demoDeliverTo() { return env("DEMO_DELIVER_TO"); },

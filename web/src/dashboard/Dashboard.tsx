@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowRight, Check, CheckCircle2, Clock3, Headphones, Inbox, LayoutDashboard, LoaderCircle, PhoneCall, RefreshCw, Search, ShieldCheck } from "lucide-react";
-import { api, type CaseRow } from "../lib/api";
+import { api, type CaseRow, type Partner } from "../lib/api";
+import Login from "./Login";
 
 type Filter = "all" | "REFUND_APPROVAL" | "HUMAN_CALLBACK" | "BANK_DELAY";
 const rupees = (value: number | null) => value == null ? "—" : `₹${value.toLocaleString("en-IN")}`;
@@ -23,6 +24,7 @@ function CaseCard({ item, busy, onAction }: { item: CaseRow; busy: boolean; onAc
 }
 
 export default function Dashboard() {
+  const [partner, setPartner] = useState<Partner | null | undefined>(undefined);
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
@@ -39,7 +41,8 @@ export default function Dashboard() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not load cases."); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void refresh(); const timer = window.setInterval(() => void refresh(), 3000); return () => window.clearInterval(timer); }, [refresh]);
+  useEffect(() => { void api.me().then(setPartner).catch(() => setPartner(null)); }, []);
+  useEffect(() => { if (!partner) return; void refresh(); const timer = window.setInterval(() => void refresh(), 3000); return () => window.clearInterval(timer); }, [refresh, partner]);
   useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(null), 3500); return () => window.clearTimeout(timer); }, [toast]);
 
   const open = cases.filter((item) => item.status === "OPEN");
@@ -55,9 +58,11 @@ export default function Dashboard() {
     finally { setBusy(null); }
   };
 
+  if (partner === undefined) return <div className="login-page"><div className="spin login-loader" /></div>;
+  if (partner === null) return <Login onLogin={setPartner} />;
   return <main className="dashboard-page"><div className="dashboard-shell">
     <aside className="dashboard-sidebar"><a className="dash-brand" href="/"><span className="brand-mark">₹</span><span>Paisa<span className="brand-accent">Kahan?</span><small>PARTNER SPACE</small></span></a><div className="sidebar-menu"><span className="sidebar-caption">WORKSPACE</span><a className="sidebar-link selected" href="/dashboard"><LayoutDashboard size={19} /> Overview</a><a className="sidebar-link" href="/"><Headphones size={19} /> Caller experience <ArrowRight className="sidebar-arrow" size={15} /></a></div><div className="sidebar-bottom"><ShieldCheck size={18} /><p>Helping people find answers, one payment at a time.</p></div></aside>
-    <div className="dashboard-main"><header className="dashboard-header"><div className="dash-mobile-brand"><span className="brand-mark">₹</span> Paisa Kahan?</div><span className="dashboard-today">{new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long" }).format(Date.now())}</span><span className="owner-badge">PK <span>Partner dashboard</span></span></header>
+    <div className="dashboard-main"><header className="dashboard-header"><div className="dash-mobile-brand"><span className="brand-mark">₹</span> Paisa Kahan?</div><span className="dashboard-today">{new Intl.DateTimeFormat("en-IN", { weekday: "long", day: "numeric", month: "long" }).format(Date.now())}</span><span className="owner-badge">PK <span>{partner.role === "operator" ? "Operations" : "Shop owner"} ·••••{partner.phone.slice(-4)}</span></span><button className="logout-button" onClick={async () => { await api.logout(); setPartner(null); }}>Sign out</button></header>
       <div className="dashboard-body"><div className="dashboard-title-row"><div><span className="eyebrow">YOUR WORKSPACE</span><h1>Good to see you.</h1><p>Here’s what needs your attention today.</p></div><button className="refresh-button" onClick={() => void refresh()}><RefreshCw size={17} /> Refresh</button></div>
         <div className="metric-grid"><div className="metric-card"><span className="metric-icon amber"><Inbox size={22} /></span><span>Open cases</span><strong>{open.length}</strong><small>Waiting for action</small></div><div className="metric-card"><span className="metric-icon green"><ArrowDownLeft size={22} /></span><span>Refund requests</span><strong>{open.filter((item) => item.kind === "REFUND_APPROVAL").length}</strong><small>Need your approval</small></div><div className="metric-card"><span className="metric-icon blue"><PhoneCall size={22} /></span><span>Callbacks</span><strong>{open.filter((item) => item.kind === "HUMAN_CALLBACK").length}</strong><small>People to contact</small></div></div>
         <section className="cases-section"><div className="cases-heading"><div><h2>Payment cases</h2><p>Every case, clearly explained.</p></div><span className="live-indicator"><span /> Live updates</span></div><div className="cases-toolbar"><div className="filter-tabs">{(["all", "REFUND_APPROVAL", "HUMAN_CALLBACK", "BANK_DELAY"] as Filter[]).map((value) => <button key={value} className={filter === value ? "active" : ""} onClick={() => setFilter(value)}>{value === "all" ? "All cases" : kinds[value].label}</button>)}</div><label className="case-search"><Search size={17} /><input placeholder="Search cases" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search cases" /></label></div>

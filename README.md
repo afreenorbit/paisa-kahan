@@ -18,6 +18,8 @@ npm test                  # acceptance tests for the brief's DONE WHEN list
 
 Every key is optional, and the server uses whichever ones are present (see the comments in `.env.example`). With no keys the whole flow works offline: rule-based understanding, browser speech, console SMS, mock refunds. `GET /api/health` shows which provider each part is using.
 
+The partner dashboard at `/dashboard` uses a six-digit SMS sign-in code sent only to a registered shop owner's number. Set `OPERATIONS_PHONE` for an operations login that can see all cases and metrics. In local development without an SMS provider, the code appears in the server console; production requires an SMS provider.
+
 ## Real integrations
 
 | service | what it does here | turn on with |

@@ -1,7 +1,7 @@
 // When a bank misses the reversal deadline we don't wait for the caller: SMS the reference,
 // open a case, and call them back. Also keeps gateway data fresh when Razorpay sync is on.
 import { config } from "./config.js";
-import { createCase, markFollowedUp, overdueTxns } from "./db.js";
+import { createCase, markFollowedUp, overdueTxns, prunePrivateData } from "./db.js";
 import { t } from "./engine/replies.js";
 import { bankDelaySummary } from "./engine/summary.js";
 import { syncPayments } from "./providers/payments.js";
@@ -30,6 +30,7 @@ export function startScheduler(): void {
   if (!config.schedulerEnabled) return;
   const tick = async () => {
     try {
+      prunePrivateData();
       if (config.gatewaySync) await syncPayments();
       const n = await followUpOverdue();
       if (n) console.log(`[scheduler] followed up ${n} overdue payment(s)`);

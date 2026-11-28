@@ -47,6 +47,18 @@ export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): Dat
       id INTEGER PRIMARY KEY AUTOINCREMENT, to_phone TEXT NOT NULL, body TEXT NOT NULL,
       provider TEXT NOT NULL, provider_id TEXT, created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS owner_otps (
+      phone TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, requested_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS owner_sessions (
+      token_hash TEXT PRIMARY KEY, phone TEXT NOT NULL, expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS refund_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, case_id TEXT, txn_id TEXT NOT NULL,
+      actor_phone TEXT NOT NULL, action TEXT NOT NULL, provider_refund_id TEXT,
+      created_at INTEGER NOT NULL
+    );
   `);
   return db;
 }
@@ -241,6 +253,51 @@ export function getCase(id: string): CaseRow | null {
 
 export function listCases(): CaseRow[] {
   return (getDb().prepare(`${CASE_SELECT} ORDER BY c.status = 'OPEN' DESC, c.created_at DESC`).all() as any[]).map(rowToCase);
+}
+
+export function listCasesForOwner(phone: string): CaseRow[] {
+  return (getDb().prepare(`${CASE_SELECT} JOIN shops owned ON owned.id = t.shop_id
+    WHERE owned.owner_phone = ? ORDER BY c.status = 'OPEN' DESC, c.created_at DESC`).all(phone) as any[]).map(rowToCase);
+}
+
+export function ownerForCase(id: string): string | null {
+  const row = getDb().prepare(`SELECT s.owner_phone AS phone FROM cases c
+    JOIN transactions t ON t.id = c.txn_id JOIN shops s ON s.id = t.shop_id WHERE c.id = ?`).get(id) as any;
+  return row?.phone ?? null;
+}
+
+export function isShopOwner(phone: string): boolean {
+  return !!getDb().prepare(`SELECT 1 FROM shops WHERE owner_phone = ? LIMIT 1`).get(phone);
+}
+
+export function getOtp(phone: string): { code_hash: string; expires_at: number; attempts: number; requested_at: number } | null {
+  return getDb().prepare(`SELECT code_hash, expires_at, attempts, requested_at FROM owner_otps WHERE phone = ?`).get(phone) as any ?? null;
+}
+
+export function setOtp(phone: string, hash: string, expiresAt: number): void {
+  getDb().prepare(`INSERT INTO owner_otps (phone, code_hash, expires_at, requested_at, attempts) VALUES (?, ?, ?, ?, 0)
+    ON CONFLICT(phone) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at,
+    requested_at=excluded.requested_at, attempts=0`).run(phone, hash, expiresAt, now());
+}
+
+export function failOtp(phone: string): void { getDb().prepare(`UPDATE owner_otps SET attempts=attempts+1 WHERE phone=?`).run(phone); }
+export function clearOtp(phone: string): void { getDb().prepare(`DELETE FROM owner_otps WHERE phone=?`).run(phone); }
+export function putOwnerSession(hash: string, phone: string, expiresAt: number): void {
+  getDb().prepare(`INSERT INTO owner_sessions VALUES (?, ?, ?)`).run(hash, phone, expiresAt);
+}
+export function getOwnerSession(hash: string): string | null {
+  const row = getDb().prepare(`SELECT phone FROM owner_sessions WHERE token_hash=? AND expires_at>?`).get(hash, now()) as any;
+  return row?.phone ?? null;
+}
+export function deleteOwnerSession(hash: string): void { getDb().prepare(`DELETE FROM owner_sessions WHERE token_hash=?`).run(hash); }
+export function prunePrivateData(): void {
+  const d = getDb();
+  d.prepare(`DELETE FROM turns WHERE created_at < ?`).run(now() - 30 * 86400000);
+  d.prepare(`DELETE FROM owner_otps WHERE expires_at < ?`).run(now());
+  d.prepare(`DELETE FROM owner_sessions WHERE expires_at < ?`).run(now());
+}
+export function auditRefund(caseId: string | null, txnId: string, actorPhone: string, action: string, providerRefundId: string | null): void {
+  getDb().prepare(`INSERT INTO refund_audit (case_id, txn_id, actor_phone, action, provider_refund_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`).run(caseId, txnId, actorPhone, action, providerRefundId, now());
 }
 
 export function resolveCase(id: string, status: CaseStatus): void {

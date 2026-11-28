@@ -189,7 +189,7 @@ Goal: refunds and lookups against the payment gateway, the partner that hosts th
 - [ ] Later: raise the dispute directly through the gateway partner's NPCI UDIR integration instead of guiding the caller
 
 ### Phase 7 — Pilot hardening
-- [ ] Auth for the dashboard (shop owner login via OTP to *the owner's* phone; never the caller's)
+- [x] Auth for the dashboard (shop owner login via OTP to *the owner's* phone; never the caller's)
 - [ ] Metrics page: seconds from call start to "where is my money" answer (target < 120 s for 90% of calls), share resolved with no human, duplicate payments avoided (same payer, same shop, same amount within 30 min of a stuck payment), week-later follow-up "did it arrive?"
 - [ ] Postgres instead of SQLite, Redis for sessions, horizontal Twilio webhooks
 - [ ] PII: encrypt phone numbers at rest, 30-day retention for turns, audit log of refunds
