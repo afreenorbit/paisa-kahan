@@ -130,14 +130,16 @@ Goal: the whole conversation works as text in, text out, and is covered by tests
 ### Phase 2 — Web prototype (browser voice)
 Goal: the demo from the brief, on a phone-sized screen, using the browser's own speech.
 
-- [x] Caller screen: one big round mic button, live waveform (Web Audio analyser), transcript, big status card (green/amber/red), one-line reply
-- [x] Call loop: tap once → greeting spoken → listens automatically → sends final transcript + confidence → speaks reply (slow rate) → listens again; 8 s silence timer starts after each reply
-- [x] Browser speech recognition in the caller's language (`hi-IN`, `kn-IN`, `ta-IN`), switching after the first sentence
-- [x] Transcript shows only server-redacted text; interim results are never displayed raw
-- [x] Shop owner dashboard: escalated cases with amount, time, two-line summary, **Approve refund**; human callbacks get **Mark called**; polls every 3 s
-- [x] Hidden dev panel (`?dev=1`): quick phrases for T1–T5, confidence slider, silence button, reset seed. For testers only; the caller never needs it.
+> **Ownership:** `web/` on `main` is being built by Codex against [`docs/API.md`](docs/API.md). A reference implementation of this phase (call loop, VAD recorder, waveform, dashboard) lives on branch `claude/web-reference`. The checklist below is the spec either UI must meet.
 
-**Exit:** each of T1–T5 can be resolved by speaking in Chrome.
+- [ ] Caller screen: one big round mic button, live waveform (Web Audio analyser), transcript, big status card (green/amber/red), one-line reply
+- [ ] Call loop: tap once → greeting spoken → listens automatically → sends final transcript + confidence → speaks reply (slow rate) → listens again; 8 s silence timer starts after each reply
+- [ ] Browser speech recognition in the caller's language (`hi-IN`, `kn-IN`, `ta-IN`), switching after the first sentence
+- [ ] Transcript shows only server-redacted text; interim results are never displayed raw
+- [ ] Shop owner dashboard: escalated cases with amount, time, two-line summary, **Approve refund**; human callbacks get **Mark called**; polls every 3 s
+- [ ] Hidden dev panel (`?dev=1`): quick phrases for T1–T5, confidence slider, silence button, reset seed. For testers only; the caller never needs it.
+
+**Exit:** each of T1–T5 can be resolved by speaking in Chrome. Backend side verified by `server/test/acceptance.test.ts`; UI side pending.
 
 ### Phase 3 — Real AI providers
 Goal: better understanding and natural Indian-language voices.
@@ -146,6 +148,8 @@ Goal: better understanding and natural Indian-language voices.
 - [x] **Sarvam speech-to-text** (`saaras:v4`, `language_code: unknown` so it detects Hindi/Kannada/Tamil; built for code-mixed Indian speech). The browser records with MediaRecorder and uploads when the server reports Sarvam is on. Sarvam returns no word confidence, so confidence = f(language_probability, transcript length, empty result) — documented in `stt.ts` and tunable.
 - [x] **Sarvam text-to-speech** (`bulbul:v3`, pace 0.85, calm female voice, `hi-IN`/`kn-IN`/`ta-IN`). Hindi replies are written in romanised Hinglish for display, so they go through Sarvam **transliterate** to Devanagari before speaking. Falls back to browser `speechSynthesis`.
 - [ ] Later: Sarvam streaming STT over WebSocket to cut latency; keyterms list (shop names) for better recognition.
+
+**Status:** adapters built and typechecked; not yet run against live keys. The web UI still has to upload audio to `/api/session/:id/audio` when Sarvam is on.
 
 **Exit:** with `ANTHROPIC_API_KEY` and `SARVAM_API_KEY` set, a Kannada sentence is understood and the reply is spoken in Kannada.
 
@@ -162,6 +166,8 @@ Goal: call a real number from a keypad phone.
 
 **India go-live note.** Twilio cannot easily give us an Indian local number, and transactional SMS in India needs DLT registration (entity, header, template IDs). For the Bengaluru pilot we keep the `voice` and `sms` interfaces and add an **Exotel** (or Plivo) voice adapter and an **MSG91** SMS adapter with DLT templates. Twilio is used for development with a verified test number.
 
+**Status:** TwiML routes built; not yet tested on a live Twilio number.
+
 **Exit:** calling the Twilio number and saying "Kal shaam medical store pe 450 kata" gets the T1 reply spoken back.
 
 ### Phase 5 — Real payments (Razorpay)
@@ -171,6 +177,8 @@ Goal: refunds and lookups against the payment gateway, the partner that hosts th
 - [x] Webhook `/webhooks/razorpay`: HMAC-SHA256 signature check on the raw body; `refund.processed` / `refund.failed` update our refund + transaction rows
 - [x] Gateway sync (`gateway.ts`): pull recent payments for the merchant, match by `contact` (payer phone) and map to our statuses: `failed` after a customer-reported debit → `DEBITED_NOT_RECEIVED`; `captured` with an order marked failed in `notes` → `RECEIVED_ORDER_FAILED`; `captured` otherwise → `SUCCESS`. Seed data is used when sync is off.
 - [ ] Later: Razorpay Route/linked accounts so each shop's refunds come from its own balance; idempotency keys per case.
+
+**Status:** refund, webhook and sync code built; live refunds need `RAZORPAY_TEST_PAYMENT_T2/T3` set to real test-mode payment ids.
 
 **Exit:** in Razorpay test mode, a T2-style call produces a real test refund visible in the Razorpay dashboard.
 

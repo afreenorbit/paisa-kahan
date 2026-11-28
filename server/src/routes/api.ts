@@ -29,7 +29,9 @@ api.post("/session", async (req, res) => {
   const lang = LANGS.includes(req.body?.lang) ? (req.body.lang as Lang) : undefined;
   const phone = /^[6-9]\d{9}$/.test(req.body?.phone ?? "") ? req.body.phone : DEMO_PHONE;
   const { session, out } = await startSession({ channel: "web", callerPhone: phone, lang });
-  res.json({ sessionId: session.id, ...(await withAudio(out)) });
+  const withA = await withAudio(out);
+  // Flat fields and a nested `output`, so either client shape works.
+  res.json({ sessionId: session.id, ...withA, output: withA });
 });
 
 api.post("/session/:id/turn", async (req, res) => {

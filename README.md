@@ -1,0 +1,55 @@
+# Paisa Kahan?
+
+A voice helpline for money stuck in a failed UPI payment. The caller says what happened in Hindi, Kannada or Tamil; within two minutes they hear whether the shop got the money, when it comes back, and "don't pay again". Small refunds happen on the call. It never asks for a PIN or OTP.
+
+- **Plan and phases:** [BUILDPLAN.md](BUILDPLAN.md)
+- **Backend API for the UI:** [docs/API.md](docs/API.md)
+
+## Run it
+
+Needs Node 22.13+ (uses the built-in `node:sqlite`).
+
+```bash
+npm install
+cp .env.example .env      # optional: every key is optional
+npm run dev               # server on :8787, web on :5173
+npm test                  # acceptance tests for the brief's DONE WHEN list
+```
+
+With no keys the whole flow works offline: rule-based understanding, browser speech, console SMS, mock refunds. `GET /api/health` shows which provider each part is using.
+
+## Real integrations
+
+| service | what it does here | turn on with |
+|---|---|---|
+| Claude (`claude-opus-5-5`) | Extracts `{intent, amount, shop, time, language}` from code-mixed speech. Rules always run too; on timeout or error the rules win. | `ANTHROPIC_API_KEY` |
+| Sarvam AI | Speech-to-text (`saaras:v4`, auto language detection) and calm Indian-language voices (`bulbul:v3`, pace 0.85) | `SARVAM_API_KEY` |
+| Twilio | Real phone calls (`/twilio/voice` webhook, `<Gather input="speech">`), SMS, outbound callbacks | `TWILIO_*`, `PUBLIC_BASE_URL` |
+| Razorpay | Refunds on the call (≤ Rs 500) and on owner approval, refund webhooks, payment sync | `RAZORPAY_*` (test keys) |
+
+### Phone calls with Twilio
+
+1. `ngrok http 8787` and put the https URL in `PUBLIC_BASE_URL`.
+2. In the Twilio console set your number's Voice webhook to `POST {PUBLIC_BASE_URL}/twilio/voice`.
+3. Set `DEMO_PHONE_OVERRIDE=9000000001` so your own phone sees the seeded payments, and `DEMO_DELIVER_TO` to your number to receive the SMS.
+4. Call and say "Kal shaam medical store pe 450 kata". Press 2 for Kannada, 3 for Tamil.
+
+For an India pilot, replace Twilio with an Indian voice provider (Exotel / Plivo) and DLT-registered SMS (MSG91); see BUILDPLAN Phase 4.
+
+### Refunds with Razorpay test mode
+
+Create two test payments (Rs 120 and Rs 2,400) in Razorpay test mode, put their ids in `RAZORPAY_TEST_PAYMENT_T2` / `_T3`, and add a webhook to `{PUBLIC_BASE_URL}/webhooks/razorpay` for `refund.processed` and `refund.failed`. Without real ids, refunds are recorded as mock refunds.
+
+## Layout
+
+```
+server/   Express + TypeScript: dialogue engine, providers, routes, scheduler, tests
+web/      React caller screen (mobile) + shop owner dashboard
+docs/     API contract
+```
+
+## Safety rules built into the engine
+
+- Anything that looks like a PIN, OTP, CVV or card number is cut out **before** it is stored, logged, shown, or sent to Claude or any other service, and the caller is interrupted.
+- Below 0.6 speech confidence it asks again, never guesses; the amount is always read back before acting.
+- It can only send money back to the payer.

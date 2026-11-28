@@ -80,11 +80,11 @@ export function spokenWhen(ms: number, lang: Lang, ref = now()): string {
   const h12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
   const clock = `${h12}:${String(p.minute).padStart(2, "0")}`;
   const n = daysAgo(ms, ref);
-  if (lang === "en") return `${dayWord(n, lang)} ${PART_WORDS.en[dayPart(ms)]} at ${clock}`;
+  if (lang === "en") return `${dayWord(n, lang)} at ${clock} ${p.hour < 12 ? "am" : "pm"}`;
   return `${dayWord(n, lang)} ${PART_WORDS[lang][dayPart(ms)]} ${clock}`;
 }
 
-/** Short English label for the dashboard. */
+/** Short English label for the dashboard: "Yesterday, 7:40 pm". */
 export function dashboardWhen(ms: number, ref = now()): string {
-  return spokenWhen(ms, "en", ref).replace(/^./, (c) => c.toUpperCase());
+  return spokenWhen(ms, "en", ref).replace(" at ", ", ").replace(/^./, (c) => c.toUpperCase());
 }
