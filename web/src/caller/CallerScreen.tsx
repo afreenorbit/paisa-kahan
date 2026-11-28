@@ -26,7 +26,9 @@ function StatusCard({ colour, title, reply }: { colour: CardColour; title: strin
 }
 
 export default function CallerScreen() {
-  const call = useCall({ manual: new URLSearchParams(location.search).has("manual") });
+  const params = new URLSearchParams(location.search);
+  const demo = params.has("dev");
+  const call = useCall({ manual: demo && params.has("manual") });
   const [devOpen, setDevOpen] = useState(false);
   const [confidence, setConfidence] = useState(0.95);
   const active = !["idle", "finished"].includes(call.stage);
@@ -68,7 +70,7 @@ export default function CallerScreen() {
     <section id="how-it-works" className="how-section"><div className="section-heading"><span className="eyebrow">SIMPLE BY DESIGN</span><h2>A little clarity goes a long way.</h2></div><div className="steps"><article><span className="step-number">01</span><Headphones size={27} /><h3>Tell us what happened</h3><p>Say the amount, shop, or when you paid. Whatever you remember is enough to begin.</p></article><article><span className="step-number">02</span><AudioLines size={27} /><h3>We check the payment</h3><p>We match your payment and explain what happened in your language.</p></article><article><span className="step-number">03</span><Check size={27} /><h3>Know your next step</h3><p>Hear when money comes back, or get help with a refund or complaint.</p></article></div></section>
     <div className="safety-strip"><ShieldCheck size={21} /><span>Your safety comes first. Never share a UPI PIN, OTP, CVV, or card number with anyone.</span></div>
 
-    {new URLSearchParams(location.search).has("dev") && <aside className="dev-panel"><button className="dev-toggle" onClick={() => setDevOpen(!devOpen)}>Demo controls <ChevronDown size={15} /></button>{devOpen && <div className="dev-body"><p>Start a call first, then send a sample phrase.</p><div className="dev-phrases">{phrases.map((phrase) => <button key={phrase.title} disabled={!active} onClick={() => void call.send({ text: phrase.text, confidence })}><span>{phrase.title}</span><ArrowRight size={14} /></button>)}</div><label>Confidence {confidence.toFixed(2)}<input type="range" min="0" max="1" step="0.05" value={confidence} onChange={(event) => setConfidence(Number(event.target.value))} /></label><button className="dev-action" disabled={!active} onClick={() => void call.send({ silence: true })}>Send silence</button><button className="dev-action" onClick={async () => { await apiReset(); call.stop(); }}>Reset demo data <RotateCcw size={14} /></button></div>}</aside>}
+    {demo && <aside className="dev-panel"><button className="dev-toggle" onClick={() => setDevOpen(!devOpen)}>Demo controls <ChevronDown size={15} /></button>{devOpen && <div className="dev-body"><p>Start a call first, then send a sample phrase.</p><div className="dev-phrases">{phrases.map((phrase) => <button key={phrase.title} disabled={!active} onClick={() => void call.send({ text: phrase.text, confidence })}><span>{phrase.title}</span><ArrowRight size={14} /></button>)}</div><label>Confidence {confidence.toFixed(2)}<input type="range" min="0" max="1" step="0.05" value={confidence} onChange={(event) => setConfidence(Number(event.target.value))} /></label><button className="dev-action" disabled={!active} onClick={() => void call.send({ silence: true })}>Send silence</button><button className="dev-action" onClick={async () => { await apiReset(); call.stop(); }}>Reset demo data <RotateCcw size={14} /></button></div>}</aside>}
   </main>;
 }
 
