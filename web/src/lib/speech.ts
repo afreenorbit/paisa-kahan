@@ -23,8 +23,17 @@ export function createRecognition(): Recognition | null {
   return Constructor ? new Constructor() : null;
 }
 
-export function speak(text: string, lang: Lang): Promise<void> {
+let playing: HTMLAudioElement | null = null;
+export function speak(text: string, lang: Lang, audio?: { base64: string; mime: string } | null): Promise<void> {
   return new Promise((resolve) => {
+    if (audio?.base64) {
+      const player = new Audio(`data:${audio.mime};base64,${audio.base64}`);
+      playing = player;
+      player.onended = () => { playing = null; resolve(); };
+      player.onerror = () => { playing = null; void speak(text, lang).then(resolve); };
+      void player.play().catch(() => { playing = null; void speak(text, lang).then(resolve); });
+      return;
+    }
     if (!window.speechSynthesis) { resolve(); return; }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
@@ -38,4 +47,4 @@ export function speak(text: string, lang: Lang): Promise<void> {
 }
 
 // No unredacted interim or final speech text is rendered in the browser.
-export function stopSpeaking() { window.speechSynthesis?.cancel(); }
+export function stopSpeaking() { if (playing) { playing.pause(); playing = null; } window.speechSynthesis?.cancel(); }

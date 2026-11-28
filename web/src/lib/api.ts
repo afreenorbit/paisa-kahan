@@ -9,8 +9,9 @@ export interface TurnOutput {
   phase: string;
   ended: boolean;
   events: string[];
+  audio?: { base64: string; mime: string } | null;
 }
-export interface SessionResponse { sessionId: string; output: TurnOutput }
+export type SessionResponse = TurnOutput & { sessionId: string };
 export interface CaseRow {
   id: string;
   txnId: string | null;
@@ -42,6 +43,13 @@ export const api = {
   start: (phone = "9000000001") => request<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify({ phone }) }),
   turn: (id: string, input: { text?: string; confidence?: number; language?: string; silence?: boolean }) =>
     request<TurnOutput>(`/api/session/${encodeURIComponent(id)}/turn`, { method: "POST", body: JSON.stringify(input) }),
+  audioTurn: async (id: string, audio: Blob) => {
+    const form = new FormData();
+    form.append("audio", audio, "speech.webm");
+    const response = await fetch(`/api/session/${encodeURIComponent(id)}/audio`, { method: "POST", body: form });
+    if (!response.ok) throw new Error("Speech recognition failed. Please try again.");
+    return response.json() as Promise<TurnOutput>;
+  },
   cases: () => request<CaseRow[] | { cases: CaseRow[] }>("/api/cases"),
   approve: (id: string) => request<unknown>(`/api/cases/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   markCalled: (id: string) => request<unknown>(`/api/cases/${encodeURIComponent(id)}/called`, { method: "POST" }),

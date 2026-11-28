@@ -13,8 +13,11 @@ export function useCall() {
   const [error, setError] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
   const [supported] = useState(() => !!createRecognition());
+  const [serverStt, setServerStt] = useState(false);
   const session = useRef<string | null>(null);
   const recognition = useRef<Recognition | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
   const silenceTimer = useRef<number | null>(null);
   const epoch = useRef(0);
   const active = useRef(false);
@@ -34,9 +37,63 @@ export function useCall() {
     clearTimer();
     recognition.current?.abort();
     recognition.current = null;
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current = null;
+    stream.current?.getTracks().forEach((track) => track.stop());
+    stream.current = null;
     stopSpeaking();
     setStage((current) => current === "idle" ? "idle" : "finished");
   }, []);
+
+  const record = useCallback(async (onAudio: (audio: Blob) => Promise<void>, onSilence: () => Promise<void>, token: number) => {
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (!active.current || epoch.current !== token) { media.getTracks().forEach((track) => track.stop()); return; }
+      stream.current = media;
+      const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
+      const instance = new MediaRecorder(media, { mimeType: mime });
+      recorder.current = instance;
+      const chunks: Blob[] = [];
+      let speechAt = 0;
+      let lastLoudAt = 0;
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(media).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      let frame = 0;
+      instance.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      instance.onstop = () => {
+        cancelAnimationFrame(frame);
+        clearTimer();
+        void context.close();
+        media.getTracks().forEach((track) => track.stop());
+        stream.current = null;
+        if (!active.current || epoch.current !== token || processing.current) return;
+        processing.current = true;
+        if (!speechAt) void onSilence();
+        else void onAudio(new Blob(chunks, { type: mime }));
+      };
+      const started = performance.now();
+      const sample = () => {
+        if (instance.state !== "recording") return;
+        analyser.getByteTimeDomainData(samples);
+        let energy = 0;
+        for (const value of samples) energy += ((value - 128) / 128) ** 2;
+        const loud = Math.sqrt(energy / samples.length) > 0.04;
+        const now = performance.now();
+        if (loud) { if (!speechAt) speechAt = now; lastLoudAt = now; }
+        if ((!speechAt && now - started >= 8000) || (speechAt && now - lastLoudAt >= 1200) || now - started >= 20000) instance.stop();
+        else frame = requestAnimationFrame(sample);
+      };
+      setStage("listening");
+      instance.start(250);
+      frame = requestAnimationFrame(sample);
+    } catch {
+      setError("Microphone access is blocked. Allow microphone access, then try again.");
+      stop();
+    }
+  }, [stop]);
 
   const listen = useCallback((turn: (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => Promise<void>, currentLang: Lang, token: number) => {
     if (!active.current || epoch.current !== token) return;
@@ -85,19 +142,28 @@ export function useCall() {
     addMessage("caller", next.transcript);
     addMessage("assistant", next.reply);
     setStage("speaking");
-    await speak(next.reply, next.lang);
+    await speak(next.reply, next.lang, next.audio);
     if (epoch.current !== token) return;
     processing.current = false;
     if (next.ended) { active.current = false; setStage("finished"); return; }
-    listen(turn, next.lang, token);
-  }, [listen]);
+    if (serverStt) void record(async (audio) => {
+      const id = session.current;
+      if (!id || !active.current) return;
+      setStage("thinking");
+      try { await handleOutput(await api.audioTurn(id, audio), token, turn); }
+      catch { setServerStt(false); processing.current = false; listen(turn, next.lang, token); }
+    }, () => turn({ silence: true }), token);
+    else listen(turn, next.lang, token);
+  }, [listen, record, serverStt]);
 
   const send = useCallback(async (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => {
     const id = session.current;
     const token = epoch.current;
     if (!id || !active.current) return;
+    processing.current = true;
     clearTimer();
     recognition.current?.abort();
+    if (recorder.current?.state === "recording") recorder.current.stop();
     setStage("thinking");
     try {
       const next = await api.turn(id, input);
@@ -128,7 +194,7 @@ export function useCall() {
       const response = await api.start();
       if (epoch.current !== token) return;
       session.current = response.sessionId;
-      await handleOutput(response.output, token, send);
+      await handleOutput(response, token, send);
     } catch (cause) {
       if (epoch.current === token) {
         setError(cause instanceof Error ? cause.message : "Could not connect. Try again.");
@@ -137,12 +203,13 @@ export function useCall() {
     }
   }, [handleOutput, send, stop]);
 
+  useEffect(() => { void api.health().then((health) => setServerStt(health.providers?.stt?.startsWith("sarvam") ?? false)).catch(() => {}); }, []);
   useEffect(() => {
     if (stage === "idle" || stage === "finished") return;
     const interval = window.setInterval(() => setDuration(Math.floor((Date.now() - startedAt.current) / 1000)), 1000);
     return () => window.clearInterval(interval);
   }, [stage]);
-  useEffect(() => () => { epoch.current++; clearTimer(); recognition.current?.abort(); stopSpeaking(); }, []);
+  useEffect(() => () => { epoch.current++; clearTimer(); recognition.current?.abort(); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach((track) => track.stop()); stopSpeaking(); }, []);
 
-  return { stage, output, messages, lang, error, duration, supported, start, stop, send };
+  return { stage, output, messages, lang, error, duration, supported: supported || serverStt, start, stop, send };
 }
