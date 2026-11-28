@@ -49,7 +49,7 @@ export const api = {
   requestCode: (phone: string) => request<{ ok: boolean }>("/api/auth/request", { method: "POST", body: JSON.stringify({ phone }) }),
   verifyCode: (phone: string, code: string) => request<Partner>("/api/auth/verify", { method: "POST", body: JSON.stringify({ phone, code }) }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
-  health: () => request<{ providers?: Record<string, string> }>("/api/health"),
+  health: () => request<{ serverStt: boolean; providers?: Record<string, string> }>("/api/health"),
   start: (phone = "9000000001") => request<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify({ phone }) }),
   turn: (id: string, input: { text?: string; confidence?: number; language?: string; silence?: boolean }) =>
     request<TurnOutput>(`/api/session/${encodeURIComponent(id)}/turn`, { method: "POST", body: JSON.stringify(input) }),

@@ -10,6 +10,10 @@ const phrases = [
   { title: "T3 · Owner review", text: "Parson Lakshmi mobile shop pe 2400 rupaye kate" },
   { title: "T4 · Successful payment", text: "Kal raat Ganesh bakery mein 450 rupaye diye" },
   { title: "T5 · Bank delay", text: "Ek hafte pehle Ravi kirana pe 300 rupaye kate" },
+  { title: "Yes · Confirm", text: "haan" },
+  { title: "No · Correct", text: "nahi" },
+  { title: "Done · Next step", text: "ho gaya" },
+  { title: "Ask for a person", text: "mujhe kisi insaan se baat karni hai" },
 ];
 
 function timeLabel(seconds: number) { return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; }
@@ -22,7 +26,7 @@ function StatusCard({ colour, title, reply }: { colour: CardColour; title: strin
 }
 
 export default function CallerScreen() {
-  const call = useCall();
+  const call = useCall({ manual: new URLSearchParams(location.search).has("manual") });
   const [devOpen, setDevOpen] = useState(false);
   const [confidence, setConfidence] = useState(0.95);
   const active = !["idle", "finished"].includes(call.stage);
@@ -51,7 +55,7 @@ export default function CallerScreen() {
 
         {call.error && <div className="error-banner" role="alert">{call.error}</div>}
         <div className="call-controls">
-          <div className="waveform" aria-hidden="true">{Array.from({ length: 23 }, (_, i) => <i key={i} style={{ animationDelay: `${(i % 7) * -0.16}s`, height: `${8 + (i * 13) % 27}px` }} className={call.stage === "listening" || call.stage === "speaking" ? "wave-on" : ""} />)}</div>
+          <div className="waveform" aria-hidden="true">{Array.from({ length: 23 }, (_, i) => <i key={i} style={{ height: `${8 + call.waveLevel * (8 + (i * 13) % 27)}px` }} className={call.stage === "listening" ? "wave-on" : ""} />)}</div>
           <button className={`mic-button ${active ? "mic-active" : ""}`} onClick={active ? call.stop : call.start} aria-label={active ? "End conversation" : "Start voice conversation"}>{active ? <PhoneOff size={30} /> : <Mic size={32} />}</button>
           <span className="control-hint">{active ? "Tap to end" : call.stage === "finished" ? "Tap to start again" : "Tap to start speaking"}</span>
           {!call.supported && <span className="browser-hint">For voice input, use Chrome or Edge.</span>}

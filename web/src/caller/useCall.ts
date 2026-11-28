@@ -5,19 +5,23 @@ import { createRecognition, locale, speak, stopSpeaking, type Recognition } from
 export type CallStage = "idle" | "connecting" | "speaking" | "listening" | "thinking" | "finished";
 export interface Message { id: number; role: "assistant" | "caller"; text: string }
 
-export function useCall() {
+export function useCall({ manual = false }: { manual?: boolean } = {}) {
   const [stage, setStage] = useState<CallStage>("idle");
   const [output, setOutput] = useState<TurnOutput | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [lang, setLang] = useState<Lang>("hi");
   const [error, setError] = useState<string | null>(null);
   const [duration, setDuration] = useState(0);
+  const [waveLevel, setWaveLevel] = useState(0);
   const [supported] = useState(() => !!createRecognition());
   const [serverStt, setServerStt] = useState(false);
   const session = useRef<string | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
+  const visualStream = useRef<MediaStream | null>(null);
+  const visualContext = useRef<AudioContext | null>(null);
+  const visualFrame = useRef<number>(0);
   const silenceTimer = useRef<number | null>(null);
   const epoch = useRef(0);
   const active = useRef(false);
@@ -41,6 +45,12 @@ export function useCall() {
     recorder.current = null;
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
+    cancelAnimationFrame(visualFrame.current);
+    visualStream.current?.getTracks().forEach((track) => track.stop());
+    visualStream.current = null;
+    void visualContext.current?.close();
+    visualContext.current = null;
+    setWaveLevel(0);
     stopSpeaking();
     setStage((current) => current === "idle" ? "idle" : "finished");
   }, []);
@@ -69,6 +79,7 @@ export function useCall() {
         void context.close();
         media.getTracks().forEach((track) => track.stop());
         stream.current = null;
+        setWaveLevel(0);
         if (!active.current || epoch.current !== token || processing.current) return;
         processing.current = true;
         if (!speechAt) void onSilence();
@@ -81,6 +92,7 @@ export function useCall() {
         let energy = 0;
         for (const value of samples) energy += ((value - 128) / 128) ** 2;
         const loud = Math.sqrt(energy / samples.length) > 0.04;
+        setWaveLevel(Math.min(1, Math.sqrt(energy / samples.length) * 8));
         const now = performance.now();
         if (loud) { if (!speechAt) speechAt = now; lastLoudAt = now; }
         if ((!speechAt && now - started >= 8000) || (speechAt && now - lastLoudAt >= 1200) || now - started >= 20000) instance.stop();
@@ -94,6 +106,29 @@ export function useCall() {
       stop();
     }
   }, [stop]);
+
+  const startVisual = useCallback(async (token: number) => {
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (epoch.current !== token || !active.current) { media.getTracks().forEach((track) => track.stop()); return; }
+      visualStream.current = media;
+      const context = new AudioContext();
+      visualContext.current = context;
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(media).connect(analyser);
+      const samples = new Uint8Array(analyser.fftSize);
+      const sample = () => {
+        if (epoch.current !== token || !active.current || !visualStream.current) return;
+        analyser.getByteTimeDomainData(samples);
+        let energy = 0;
+        for (const value of samples) energy += ((value - 128) / 128) ** 2;
+        setWaveLevel(Math.min(1, Math.sqrt(energy / samples.length) * 8));
+        visualFrame.current = requestAnimationFrame(sample);
+      };
+      visualFrame.current = requestAnimationFrame(sample);
+    } catch { /* recognition can still work without a visual analyser */ }
+  }, []);
 
   const listen = useCallback((turn: (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => Promise<void>, currentLang: Lang, token: number) => {
     if (!active.current || epoch.current !== token) return;
@@ -126,6 +161,7 @@ export function useCall() {
       }
     };
     try { instance.start(); } catch { setError("Could not start the microphone. Please try again."); stop(); return; }
+    void startVisual(token);
     silenceTimer.current = window.setTimeout(() => {
       if (processing.current || !active.current || epoch.current !== token) return;
       processing.current = true;
@@ -133,7 +169,7 @@ export function useCall() {
       instance.abort();
       void turn({ silence: true });
     }, 8000);
-  }, [stop]);
+  }, [startVisual, stop]);
 
   const handleOutput = useCallback(async (next: TurnOutput, token: number, turn: (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => Promise<void>) => {
     if (epoch.current !== token) return;
@@ -146,6 +182,7 @@ export function useCall() {
     if (epoch.current !== token) return;
     processing.current = false;
     if (next.ended) { active.current = false; setStage("finished"); return; }
+    if (manual) { setStage("listening"); return; }
     if (serverStt) void record(async (audio) => {
       const id = session.current;
       if (!id || !active.current) return;
@@ -154,7 +191,7 @@ export function useCall() {
       catch { setServerStt(false); processing.current = false; listen(turn, next.lang, token); }
     }, () => turn({ silence: true }), token);
     else listen(turn, next.lang, token);
-  }, [listen, record, serverStt]);
+  }, [listen, manual, record, serverStt]);
 
   const send = useCallback(async (input: { text?: string; confidence?: number; language?: string; silence?: boolean }) => {
     const id = session.current;
@@ -162,6 +199,12 @@ export function useCall() {
     if (!id || !active.current) return;
     processing.current = true;
     clearTimer();
+    cancelAnimationFrame(visualFrame.current);
+    visualStream.current?.getTracks().forEach((track) => track.stop());
+    visualStream.current = null;
+    void visualContext.current?.close();
+    visualContext.current = null;
+    setWaveLevel(0);
     if (recognition.current) recognition.current.onend = null;
     recognition.current?.abort();
     if (recorder.current?.state === "recording") recorder.current.stop();
@@ -204,13 +247,13 @@ export function useCall() {
     }
   }, [handleOutput, send, stop]);
 
-  useEffect(() => { void api.health().then((health) => setServerStt(health.providers?.stt?.startsWith("sarvam") ?? false)).catch(() => {}); }, []);
+  useEffect(() => { void api.health().then((health) => setServerStt(health.serverStt)).catch(() => {}); }, []);
   useEffect(() => {
     if (stage === "idle" || stage === "finished") return;
     const interval = window.setInterval(() => setDuration(Math.floor((Date.now() - startedAt.current) / 1000)), 1000);
     return () => window.clearInterval(interval);
   }, [stage]);
-  useEffect(() => () => { epoch.current++; clearTimer(); recognition.current?.abort(); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach((track) => track.stop()); stopSpeaking(); }, []);
+  useEffect(() => () => { epoch.current++; clearTimer(); recognition.current?.abort(); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach((track) => track.stop()); cancelAnimationFrame(visualFrame.current); visualStream.current?.getTracks().forEach((track) => track.stop()); void visualContext.current?.close(); stopSpeaking(); }, []);
 
-  return { stage, output, messages, lang, error, duration, supported: supported || serverStt, start, stop, send };
+  return { stage, output, messages, lang, error, duration, waveLevel, supported: supported || serverStt, start, stop, send };
 }
