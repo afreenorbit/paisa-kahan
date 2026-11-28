@@ -27,7 +27,8 @@ export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): Dat
     CREATE TABLE IF NOT EXISTS calls (
       id TEXT PRIMARY KEY, channel TEXT NOT NULL, caller_phone TEXT NOT NULL,
       language TEXT, started_at INTEGER NOT NULL, ended_at INTEGER,
-      answered_at INTEGER, outcome TEXT, human_needed INTEGER NOT NULL DEFAULT 0
+      answered_at INTEGER, outcome TEXT, human_needed INTEGER NOT NULL DEFAULT 0,
+      txn_id TEXT
     );
     CREATE TABLE IF NOT EXISTS turns (
       id INTEGER PRIMARY KEY AUTOINCREMENT, call_id TEXT NOT NULL, role TEXT NOT NULL,
@@ -59,7 +60,13 @@ export function openDb(path = process.env.DB_PATH ?? "data/paisa-kahan.db"): Dat
       actor_phone TEXT NOT NULL, action TEXT NOT NULL, provider_refund_id TEXT,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS arrival_followups (
+      txn_id TEXT PRIMARY KEY, payer_phone TEXT NOT NULL, due_at INTEGER NOT NULL,
+      sent_at INTEGER, confirmed_at INTEGER, arrived INTEGER
+    );
   `);
+  const callColumns = db.prepare("PRAGMA table_info(calls)").all() as Array<{ name: string }>;
+  if (!callColumns.some((column) => column.name === "txn_id")) db.exec("ALTER TABLE calls ADD COLUMN txn_id TEXT");
   return db;
 }
 
@@ -154,13 +161,14 @@ export function createCall(channel: "web" | "phone", callerPhone: string): strin
   return id;
 }
 
-export function updateCall(id: string, f: { language?: string; answeredAt?: number | null; endedAt?: number; outcome?: string; humanNeeded?: boolean }): void {
+export function updateCall(id: string, f: { language?: string; answeredAt?: number | null; endedAt?: number; outcome?: string; humanNeeded?: boolean; txnId?: string }): void {
   const d = getDb();
   if (f.language) d.prepare(`UPDATE calls SET language = ? WHERE id = ?`).run(f.language, id);
   if (f.answeredAt) d.prepare(`UPDATE calls SET answered_at = COALESCE(answered_at, ?) WHERE id = ?`).run(f.answeredAt, id);
   if (f.endedAt) d.prepare(`UPDATE calls SET ended_at = ? WHERE id = ?`).run(f.endedAt, id);
   if (f.outcome) d.prepare(`UPDATE calls SET outcome = ? WHERE id = ?`).run(f.outcome, id);
   if (f.humanNeeded) d.prepare(`UPDATE calls SET human_needed = 1 WHERE id = ?`).run(id);
+  if (f.txnId) d.prepare(`UPDATE calls SET txn_id = ? WHERE id = ?`).run(f.txnId, id);
 }
 
 /** Text MUST already be redacted. sensitive.ts is the only way in. */
@@ -179,13 +187,42 @@ export function metrics() {
       SUM(CASE WHEN answered_at IS NOT NULL AND answered_at - started_at <= 120000 THEN 1 ELSE 0 END) under2,
       SUM(CASE WHEN answered_at IS NOT NULL THEN 1 ELSE 0 END) answered
       FROM calls`).get() as any;
+  const duplicateRisk = d.prepare(`SELECT COUNT(*) AS n FROM calls c JOIN transactions t ON t.id = c.txn_id
+    WHERE c.answered_at IS NOT NULL AND t.status = 'DEBITED_NOT_RECEIVED'
+      AND NOT EXISTS (SELECT 1 FROM transactions other WHERE other.payer_phone=t.payer_phone
+        AND other.shop_id=t.shop_id AND other.amount=t.amount AND other.id<>t.id
+        AND other.paid_at BETWEEN c.answered_at AND c.answered_at + 1800000)`).get() as any;
+  const followups = d.prepare(`SELECT COUNT(*) AS sent,
+    SUM(CASE WHEN arrived=1 THEN 1 ELSE 0 END) AS arrived,
+    SUM(CASE WHEN arrived IS NOT NULL THEN 1 ELSE 0 END) AS answered
+    FROM arrival_followups WHERE sent_at IS NOT NULL`).get() as any;
   return {
     calls: calls.n ?? 0,
     answered: calls.answered ?? 0,
     answeredUnder2Min: calls.under2 ?? 0,
     avgSecondsToAnswer: calls.avg_secs ? Math.round(calls.avg_secs) : null,
     neededHuman: calls.humans ?? 0,
+    resolvedWithoutHuman: Math.max(0, (calls.answered ?? 0) - (calls.humans ?? 0)),
+    possibleDuplicatePaymentsAvoided: duplicateRisk.n ?? 0,
+    followupsSent: followups.sent ?? 0,
+    followupsAnswered: followups.answered ?? 0,
+    moneyConfirmedArrived: followups.arrived ?? 0,
   };
+}
+
+export function scheduleArrivalFollowup(txnId: string, payerPhone: string, answeredAt: number): void {
+  getDb().prepare(`INSERT OR IGNORE INTO arrival_followups (txn_id, payer_phone, due_at) VALUES (?, ?, ?)`).run(txnId, payerPhone, answeredAt + 7 * 86400000);
+}
+export function dueArrivalFollowups(): Array<{ txn_id: string; payer_phone: string }> {
+  return getDb().prepare(`SELECT txn_id, payer_phone FROM arrival_followups WHERE sent_at IS NULL AND due_at <= ?`).all(now()) as any;
+}
+export function markArrivalFollowupSent(txnId: string): void { getDb().prepare(`UPDATE arrival_followups SET sent_at=? WHERE txn_id=?`).run(now(), txnId); }
+export function recordArrivalReply(phone: string, arrived: boolean): string | null {
+  const row = getDb().prepare(`SELECT txn_id FROM arrival_followups WHERE payer_phone=? AND sent_at IS NOT NULL
+    AND confirmed_at IS NULL ORDER BY sent_at DESC LIMIT 1`).get(phone) as any;
+  if (!row) return null;
+  getDb().prepare(`UPDATE arrival_followups SET arrived=?, confirmed_at=? WHERE txn_id=?`).run(arrived ? 1 : 0, now(), row.txn_id);
+  return row.txn_id;
 }
 
 // ---------- cases ----------
@@ -331,5 +368,5 @@ export function listSms(): any[] {
 }
 
 export function wipe(): void {
-  getDb().exec(`DELETE FROM turns; DELETE FROM calls; DELETE FROM cases; DELETE FROM refunds; DELETE FROM sms_log; DELETE FROM transactions; DELETE FROM shops;`);
+  getDb().exec(`DELETE FROM turns; DELETE FROM calls; DELETE FROM cases; DELETE FROM refunds; DELETE FROM sms_log; DELETE FROM arrival_followups; DELETE FROM refund_audit; DELETE FROM transactions; DELETE FROM shops;`);
 }

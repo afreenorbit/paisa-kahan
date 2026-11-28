@@ -190,7 +190,7 @@ Goal: refunds and lookups against the payment gateway, the partner that hosts th
 
 ### Phase 7 — Pilot hardening
 - [x] Auth for the dashboard (shop owner login via OTP to *the owner's* phone; never the caller's)
-- [ ] Metrics page: seconds from call start to "where is my money" answer (target < 120 s for 90% of calls), share resolved with no human, duplicate payments avoided (same payer, same shop, same amount within 30 min of a stuck payment), week-later follow-up "did it arrive?"
+- [x] Metrics page: seconds from call start to "where is my money" answer (target < 120 s for 90% of calls), share resolved with no human, estimated duplicate payments avoided (same payer, same shop, same amount within 30 min of a stuck payment), week-later SMS follow-up "did it arrive?"
 - [ ] Postgres instead of SQLite, Redis for sessions, horizontal Twilio webhooks
 - [ ] PII: encrypt phone numbers at rest, 30-day retention for turns, audit log of refunds
 - [ ] Anti-impersonation: number printed only on QR stands and inside gateway SMS; caller-facing script never asks for anything secret; outbound calls always start with the shop name + last 4 digits of the transaction reference the caller already got by SMS

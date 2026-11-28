@@ -1,7 +1,7 @@
 // When a bank misses the reversal deadline we don't wait for the caller: SMS the reference,
 // open a case, and call them back. Also keeps gateway data fresh when Razorpay sync is on.
 import { config } from "./config.js";
-import { createCase, markFollowedUp, overdueTxns, prunePrivateData } from "./db.js";
+import { createCase, dueArrivalFollowups, getTxn, markArrivalFollowupSent, markFollowedUp, overdueTxns, prunePrivateData } from "./db.js";
 import { t } from "./engine/replies.js";
 import { bankDelaySummary } from "./engine/summary.js";
 import { syncPayments } from "./providers/payments.js";
@@ -26,6 +26,18 @@ export async function followUpOverdue(): Promise<number> {
   return due.length;
 }
 
+export async function followUpArrivals(): Promise<number> {
+  const due = dueArrivalFollowups();
+  for (const item of due) {
+    const txn = getTxn(item.txn_id);
+    if (!txn) continue;
+    const sent = await sendSms(item.payer_phone, `Paisa Kahan: Did your Rs ${txn.amount} payment at ${txn.shopName} arrive back? Reply YES or NO. Reference ends ${txn.utr.slice(-4)}. Never share a PIN or OTP.`);
+    if (process.env.NODE_ENV === "production" && sent.provider === "console") continue;
+    markArrivalFollowupSent(item.txn_id);
+  }
+  return due.length;
+}
+
 export function startScheduler(): void {
   if (!config.schedulerEnabled) return;
   const tick = async () => {
@@ -33,6 +45,7 @@ export function startScheduler(): void {
       prunePrivateData();
       if (config.gatewaySync) await syncPayments();
       const n = await followUpOverdue();
+      await followUpArrivals();
       if (n) console.log(`[scheduler] followed up ${n} overdue payment(s)`);
     } catch (err) {
       console.warn(`[scheduler] ${(err as Error).message}`);

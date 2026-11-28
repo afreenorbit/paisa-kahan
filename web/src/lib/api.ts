@@ -28,6 +28,11 @@ export interface CaseRow {
   paidAt?: number | null;
 }
 export interface Partner { phone: string; role: "owner" | "operator" }
+export interface PilotMetrics {
+  calls: number; answered: number; answeredUnder2Min: number; avgSecondsToAnswer: number | null;
+  neededHuman: number; resolvedWithoutHuman: number; possibleDuplicatePaymentsAvoided: number;
+  followupsSent: number; followupsAnswered: number; moneyConfirmedArrived: number;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
@@ -58,5 +63,6 @@ export const api = {
   cases: () => request<CaseRow[] | { cases: CaseRow[] }>("/api/cases"),
   approve: (id: string) => request<unknown>(`/api/cases/${encodeURIComponent(id)}/approve`, { method: "POST" }),
   markCalled: (id: string) => request<unknown>(`/api/cases/${encodeURIComponent(id)}/called`, { method: "POST" }),
+  metrics: () => request<PilotMetrics>("/api/metrics"),
   reset: () => request<unknown>("/api/dev/reset", { method: "POST" }),
 };

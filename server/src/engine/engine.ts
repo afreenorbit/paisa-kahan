@@ -2,7 +2,7 @@
 // the caller said; it decides what to say and what to do. Same engine for web and phone calls.
 import { randomUUID } from "node:crypto";
 import { config } from "../config.js";
-import { createCall, createCase, getTxn, listShops, logTurn, markFollowedUp, updateCall } from "../db.js";
+import { auditRefund, createCall, createCase, getTxn, listShops, logTurn, markFollowedUp, scheduleArrivalFollowup, updateCall } from "../db.js";
 import { llmExtract } from "../providers/llm.js";
 import { issueRefund } from "../providers/payments.js";
 import { sendSms } from "../providers/telephony.js";
@@ -339,9 +339,11 @@ function guideLine(s: SessionState, txn: Transaction): string {
 
 async function resolve(s: SessionState, txn: Transaction): Promise<Step> {
   s.selectedTxnId = txn.id;
+  updateCall(s.callId, { txnId: txn.id });
   if (!s.answeredAt) {
     s.answeredAt = now();
     updateCall(s.callId, { answeredAt: s.answeredAt });
+    if (txn.status !== "SUCCESS") scheduleArrivalFollowup(txn.id, txn.payerPhone, s.answeredAt);
   }
   const vars = { shop: txn.shopName, amount: txn.amount };
 
@@ -371,6 +373,7 @@ async function resolve(s: SessionState, txn: Transaction): Promise<Step> {
   // RECEIVED_ORDER_FAILED: the shop has the money.
   if (txn.amount <= config.instantRefundLimit) {
     const r = await issueRefund(txn, "order failed, refunded on helpline call");
+    auditRefund(null, txn.id, "system:helpline", r.ok ? "instant_refund" : "instant_refund_failed", r.refundId);
     if (r.ok) return closing(s, { lines: [t(s.lang, "refund_done", vars)], card: "refund", events: [`refund:${r.provider}`] });
     // Gateway said no: never pretend. Hand it to the owner instead.
   }

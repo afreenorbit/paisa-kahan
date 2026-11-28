@@ -2,7 +2,7 @@
 // Twilio's own speech recognition runs inside <Gather> and gives us SpeechResult + Confidence.
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { config } from "../config.js";
-import { getTxn } from "../db.js";
+import { createCase, getTxn, recordArrivalReply } from "../db.js";
 import { getSession, handleTurn, startSession } from "../engine/engine.js";
 import { t } from "../engine/replies.js";
 import { LANG_BCP47, type Lang, type TurnOutput } from "../engine/types.js";
@@ -80,4 +80,24 @@ twilioRouter.post("/gather", async (req, res) => {
   const confidence = req.body.Confidence !== undefined ? Number(req.body.Confidence) : undefined;
   const out = await handleTurn(callSid, { text: speech, confidence, language: LANG_BCP47[s.lang], silence: !speech.trim() });
   res.type("text/xml").send(await twiml(out));
+});
+
+/** Incoming YES / NO reply to the week-later arrival check. */
+twilioRouter.post("/sms", (req, res) => {
+  const phone = fromE164(String(req.body.From ?? ""));
+  const answer = String(req.body.Body ?? "").trim().toLowerCase();
+  const yes = ["yes", "haan", "ha", "howdu", "aam", "ஆமாம்", "ಹೌದು"].includes(answer);
+  const no = ["no", "nahi", "illa", "இல்லை", "ಇಲ್ಲ"].includes(answer);
+  let reply = "Paisa Kahan: Please reply YES or NO to tell us whether the money arrived.";
+  if (yes || no) {
+    const txnId = recordArrivalReply(phone, yes);
+    const txn = txnId ? getTxn(txnId) : null;
+    if (txn) {
+      reply = yes ? "Paisa Kahan: Thank you for confirming. We are glad your money arrived." : "Paisa Kahan: Thank you. Our team will call you about this payment. Never share a PIN or OTP.";
+      if (no) createCase({ txnId: txn.id, callId: null, kind: "HUMAN_CALLBACK", amount: txn.amount,
+        callerPhone: phone, language: "hi", summaryLine1: `Money not received after a week: Rs ${txn.amount} at ${txn.shopName}.`,
+        summaryLine2: `Caller replied NO to the arrival follow-up. Reference ends ${txn.utr.slice(-4)}.` });
+    } else reply = "Paisa Kahan: We could not find an open follow-up for this number. Please call our helpline.";
+  }
+  res.type("text/xml").send(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${xml(reply)}</Message></Response>`);
 });

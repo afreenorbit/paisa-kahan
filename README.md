@@ -36,6 +36,8 @@ The partner dashboard at `/dashboard` uses a six-digit SMS sign-in code sent onl
 3. Set `DEMO_PHONE_OVERRIDE=9000000001` so your own phone sees the seeded payments, and `DEMO_DELIVER_TO` to your number to receive the SMS.
 4. Call and say "Kal shaam medical store pe 450 kata". Press 2 for Kannada, 3 for Tamil.
 
+For the seven-day "did it arrive?" follow-up, also point the number's Messaging webhook to `POST {PUBLIC_BASE_URL}/twilio/sms`. The operations login can see answer time, share resolved without a person, possible repeat payments avoided, and confirmed arrival at `/dashboard/metrics`.
+
 For an India pilot, replace Twilio with an Indian voice provider (Exotel / Plivo) and DLT-registered SMS (MSG91); see BUILDPLAN Phase 4.
 
 ### Refunds with Razorpay test mode
