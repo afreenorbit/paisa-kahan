@@ -64,7 +64,7 @@ The project uses `main` directly. After editing a component or provider, check t
 
 ```powershell
 git status --short
-git diff --check
+git -c core.whitespace=cr-at-eol diff --check
 npm run build
 npm test
 git add <files-you-changed>
