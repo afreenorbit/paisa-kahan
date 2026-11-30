@@ -18,7 +18,15 @@ docker push "$REPO:$TAG"
 # Reuse the live deployment's containers + endpoint, swapping only the image.
 CURRENT=$(aws lightsail get-container-services --region "$REGION" --service-name "$SERVICE" \
   --query 'containerServices[0].currentDeployment' --output json)
-CONTAINERS=$(node -e 'const d=JSON.parse(process.argv[1]);d.containers.app.image=process.argv[2];process.stdout.write(JSON.stringify(d.containers))' "$CURRENT" "$REPO:$TAG")
+# Non-empty provider keys in .env are copied onto the live environment (never printed).
+# PORT, DB_PATH, PUBLIC_BASE_URL and PII_ENCRYPTION_KEY stay as the live service has them.
+CONTAINERS=$(node -e '
+const fs=require("fs");const d=JSON.parse(process.argv[1]);const app=d.containers.app;app.image=process.argv[2];
+const keep=new Set(["PORT","DB_PATH","PUBLIC_BASE_URL","PII_ENCRYPTION_KEY"]);
+if(fs.existsSync(".env"))for(const line of fs.readFileSync(".env","utf8").split(/\r?\n/)){
+  const m=line.match(/^([A-Z0-9_]+)=(.*)$/);if(!m||keep.has(m[1]))continue;const v=m[2].trim();if(v)(app.environment??={})[m[1]]=v;}
+process.stdout.write(JSON.stringify(d.containers))' "$CURRENT" "$REPO:$TAG")
+echo "Live env keys: $(node -e 'process.stdout.write(Object.keys(JSON.parse(process.argv[1]).app.environment||{}).sort().join(", "))' "$CONTAINERS")"
 ENDPOINT=$(node -e 'const e=JSON.parse(process.argv[1]).publicEndpoint;process.stdout.write(JSON.stringify({containerName:e.containerName,containerPort:e.containerPort,healthCheck:e.healthCheck}))' "$CURRENT")
 aws lightsail create-container-service-deployment --region "$REGION" --service-name "$SERVICE" \
   --containers "$CONTAINERS" --public-endpoint "$ENDPOINT" --query 'containerService.state' --output text
