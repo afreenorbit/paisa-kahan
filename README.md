@@ -26,6 +26,8 @@ Production also requires `PII_ENCRYPTION_KEY` (32 random bytes, base64). With it
 
 ## Deploy (Docker)
 
+**Live demo:** https://paisa-kahan.80ysb56q7g32a.ap-south-1.cs.amazonlightsail.com/ (AWS Lightsail containers, Mumbai). Redeploy the current commit with `bash scripts/deploy-lightsail.sh`.
+
 ```bash
 docker build -t paisa-kahan .
 docker run -p 8787:8787 --env-file .env -e DEMO_SIGNIN=on paisa-kahan
