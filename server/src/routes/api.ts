@@ -26,7 +26,7 @@ export const api = Router();
 api.use("/auth", auth);
 
 // serverStt: true → record audio and POST it to /session/:id/audio; false → use browser speech recognition.
-api.get("/health", (_req, res) => res.json({ ok: true, serverStt: config.sttProviders.length > 0, providers: providerModes() }));
+api.get("/health", (_req, res) => res.json({ ok: true, serverStt: config.sttProviders.length > 0, demoSignin: process.env.DEMO_SIGNIN === "on", providers: providerModes() }));
 
 api.post("/session", async (req, res) => {
   const lang = LANGS.includes(req.body?.lang) ? (req.body.lang as Lang) : undefined;

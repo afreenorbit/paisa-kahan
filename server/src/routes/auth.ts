@@ -30,12 +30,15 @@ auth.post("/request", async (req, res) => {
   const phone = normalPhone(req.body?.phone);
   // Same response for unknown numbers so the endpoint cannot enumerate shop owners.
   if (!/^[6-9]\d{9}$/.test(phone)) return res.status(400).json({ error: "Enter a valid 10-digit mobile number." });
-  if (process.env.NODE_ENV === "production" && !config.twilioEnabled && !config.msg91Enabled) return res.status(503).json({ error: "Partner SMS sign-in is not configured." });
+  // DEMO_SIGNIN=on (public hackathon demo only): the fake seeded shop owners 90000001xx get their code on screen.
+  const demoOwner = process.env.DEMO_SIGNIN === "on" && /^90000001\d\d$/.test(phone) && isShopOwner(phone);
+  if (process.env.NODE_ENV === "production" && !demoOwner && !config.twilioEnabled && !config.msg91Enabled) return res.status(503).json({ error: "Partner SMS sign-in is not configured." });
   if (!isShopOwner(phone) && !isOperator(phone)) return res.json({ ok: true });
   const previous = getOtp(phone);
   if (previous && Date.now() - previous.requested_at < 60000) return res.status(429).json({ error: "Please wait a minute before requesting another code." });
   const code = String(randomInt(0, 1000000)).padStart(6, "0");
   setOtp(phone, hash(`${phone}:${code}`), Date.now() + OTP_TTL);
+  if (demoOwner) return res.json({ ok: true, demoCode: code });
   await sendSms(phone, `Paisa Kahan partner sign-in code: ${code}. Expires in 5 minutes. Never share this code.`);
   res.json({ ok: true });
 });

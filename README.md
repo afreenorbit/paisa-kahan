@@ -24,6 +24,17 @@ The partner dashboard at `/dashboard` uses a six-digit SMS sign-in code sent onl
 
 Production also requires `PII_ENCRYPTION_KEY` (32 random bytes, base64). With it, phone numbers and stored conversation/SMS text use AES-GCM encryption at rest; phone lookups use a keyed index prefix. Existing plaintext rows are migrated on startup. Keep the key backed up: losing it makes those rows unreadable. The scheduler deletes stored turns after 30 days.
 
+## Deploy (Docker)
+
+```bash
+docker build -t paisa-kahan .
+docker run -p 8787:8787 --env-file .env -e DEMO_SIGNIN=on paisa-kahan
+```
+
+One image builds the web app and runs the server on `$PORT` (default 8787), with `NODE_ENV=production`, so `PII_ENCRYPTION_KEY` is required. On Render: **New → Blueprint**, pick this repo (`render.yaml`), then paste the secrets. After the first deploy, set `PUBLIC_BASE_URL` to the `https://…onrender.com` URL.
+
+`DEMO_SIGNIN=on` is for the public demo only. The seeded, fake shop owners `9000000101`–`9000000104` get their sign-in code on screen. Real numbers still need SMS. Without it, production dashboard sign-in needs Twilio or MSG91.
+
 ## Real integrations
 
 | service | what it does here | turn on with |

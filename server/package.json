@@ -7,7 +7,8 @@
     "start": "tsx --env-file-if-exists=../.env src/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "load": "node scripts/load.mjs"
+    "load": "node scripts/load.mjs",
+    "check-keys": "node --env-file-if-exists=../.env scripts/check-keys.mjs"
   },
   "dependencies": {
     "express": "^4.22.3",
