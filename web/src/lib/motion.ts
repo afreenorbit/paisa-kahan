@@ -1,6 +1,5 @@
-// GSAP motion, styled after the India Runs on Voice site: one orchestrated hero moment
-// (the "um," filler gets removed), a scroll-coloured headline, a safety ticker, and
-// feedback motion when a call result arrives. Everything is skipped under reduced motion.
+// GSAP motion: one orchestrated hero moment (problem slip → answer slip) and feedback
+// motion when a call result arrives. Everything is skipped under reduced motion.
 import { useLayoutEffect, type RefObject } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -13,16 +12,19 @@ export function useHeroMotion(scope: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     if (!scope.current || reduced()) return;
     const ctx = gsap.context(() => {
+      // The situation, then its resolution: the bank slip lands, the shop's "not received"
+      // stamp thumps down, then Paisa Kahan's answer slides in and its own stamp lands.
       const tl = gsap.timeline({ defaults: { ease: "power3.out" } });
-      tl.from(".hero-badge", { y: 14, opacity: 0, duration: 0.5 })
-        .from(".hero-line", { yPercent: 110, opacity: 0, duration: 0.8, stagger: 0.12 }, "-=0.2")
-        .from(".call-panel", { y: 40, rotate: 1.5, opacity: 0, duration: 0.9 }, "<0.1")
-        // The filler word lights up, gets struck through, then collapses out of the sentence.
-        .fromTo(".filler", { backgroundSize: "0% 100%" }, { backgroundSize: "100% 100%", duration: 0.45, ease: "power2.inOut" }, "+=0.35")
-        .to(".filler-strike", { scaleX: 1, duration: 0.3, ease: "power2.in" }, "+=0.35")
-        .to(".filler", { width: 0, opacity: 0, marginRight: 0, duration: 0.45, ease: "power3.inOut" }, "+=0.15")
-        .from(".filler-note", { y: 8, opacity: 0, duration: 0.4 }, "<0.2")
-        .from([".hero-copy", ".promise-list > div"], { y: 16, opacity: 0, duration: 0.5, stagger: 0.08 }, "-=0.3");
+      tl.from(".pk-kicker", { y: 10, opacity: 0, duration: 0.45 })
+        .from(".pk-line", { y: 28, opacity: 0, duration: 0.7, stagger: 0.12 }, "-=0.2")
+        .from(".pk-phone", { y: 36, opacity: 0, duration: 0.8 }, "<0.15")
+        .from([".pk-lead", ".pk-sub"], { y: 14, opacity: 0, duration: 0.5, stagger: 0.08 }, "-=0.4")
+        .from(".pk-slip-bank", { y: -30, rotate: -4, opacity: 0, duration: 0.6, ease: "back.out(1.6)" }, "-=0.1")
+        .from(".pk-stamp-bad", { scale: 2.2, opacity: 0, duration: 0.35, ease: "power4.in" }, "+=0.1")
+        .from(".pk-slip-arrow", { x: -14, opacity: 0, duration: 0.4 }, "+=0.25")
+        .from(".pk-slip-answer", { x: 40, opacity: 0, duration: 0.6, ease: "back.out(1.4)" }, "-=0.1")
+        .from(".pk-stamp-good", { scale: 2.2, opacity: 0, duration: 0.35, ease: "power4.in" }, "+=0.1")
+        .from(".pk-trust li", { y: 10, opacity: 0, duration: 0.4, stagger: 0.07 }, "-=0.2");
     }, scope);
     return () => ctx.revert();
   }, [scope]);
