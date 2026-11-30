@@ -9,7 +9,15 @@ A voice helpline for money stuck in a failed UPI payment. The caller says what h
 
 ## Run it
 
-Needs Node 22.13+ (uses the built-in `node:sqlite`).
+**Quickest: Docker Compose.** No `.env` and no keys needed.
+
+```bash
+docker compose up --build   # open http://localhost:8787
+```
+
+Open `http://localhost:8787/?dev=1` for demo controls (sample phrases for cases T1–T5, no microphone needed). To turn on real providers, copy `.env.example` to `.env` and fill in any keys before `docker compose up`.
+
+**Without Docker:** needs Node 22.13+ (uses the built-in `node:sqlite`).
 
 ```bash
 npm install

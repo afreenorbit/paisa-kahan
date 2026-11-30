@@ -1,0 +1,23 @@
+# `docker compose up` → http://localhost:8787
+# Starts with no .env and no keys: rule-based understanding, browser speech, console SMS, mock refunds.
+# Copy .env.example to .env to turn on Groq / Sarvam / Twilio / Razorpay.
+services:
+  app:
+    build: .
+    ports:
+      - "8787:8787"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Local evaluation mode: no PII key required, sign-in codes print to the logs, demo reset is on.
+      # Set NODE_ENV=production (plus PII_ENCRYPTION_KEY) in .env for a real deployment.
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: "8787"
+      DB_PATH: /app/data/paisa-kahan.db
+    volumes:
+      - paisa-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  paisa-data:
