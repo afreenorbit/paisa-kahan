@@ -8,3 +8,5 @@ coverage/
 *.tsbuildinfo
 video/node_modules/
 video/out/
+video/build/
+video/qa/
