@@ -28,6 +28,7 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
   const processing = useRef(false);
   const startedAt = useRef(0);
   const messageId = useRef(0);
+  const scripted = useRef(false);
 
   const clearTimer = () => { if (silenceTimer.current !== null) window.clearTimeout(silenceTimer.current); silenceTimer.current = null; };
   const addMessage = (role: Message["role"], text: string) => {
@@ -182,7 +183,7 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
     if (epoch.current !== token) return;
     processing.current = false;
     if (next.ended) { active.current = false; setStage("finished"); return; }
-    if (manual) { setStage("listening"); return; }
+    if (manual || scripted.current) { setStage("listening"); return; }
     if (serverStt) void record(async (audio) => {
       const id = session.current;
       if (!id || !active.current) return;
@@ -220,7 +221,7 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
     }
   }, [handleOutput, stop]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (startLang?: Lang) => {
     stopSpeaking();
     clearTimer();
     recognition.current?.abort();
@@ -235,7 +236,7 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
     setError(null);
     setStage("connecting");
     try {
-      const response = await api.start();
+      const response = await api.start(undefined, startLang);
       if (epoch.current !== token) return;
       session.current = response.sessionId;
       await handleOutput(response, token, send);
@@ -247,6 +248,20 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
     }
   }, [handleOutput, send, stop]);
 
+  /** Plays a scripted call (story mode): real server replies and voice, caller lines typed in. */
+  const play = useCallback(async (lines: string[], startLang?: Lang) => {
+    scripted.current = true;
+    try {
+      await start(startLang);
+      for (const line of lines) {
+        if (!active.current) return;
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        if (!active.current) return;
+        await send({ text: line, confidence: 0.95 });
+      }
+    } finally { scripted.current = false; }
+  }, [send, start]);
+
   useEffect(() => { void api.health().then((health) => setServerStt(health.serverStt)).catch(() => {}); }, []);
   useEffect(() => {
     if (stage === "idle" || stage === "finished") return;
@@ -255,5 +270,5 @@ export function useCall({ manual = false }: { manual?: boolean } = {}) {
   }, [stage]);
   useEffect(() => () => { epoch.current++; clearTimer(); recognition.current?.abort(); if (recorder.current?.state === "recording") recorder.current.stop(); stream.current?.getTracks().forEach((track) => track.stop()); cancelAnimationFrame(visualFrame.current); visualStream.current?.getTracks().forEach((track) => track.stop()); void visualContext.current?.close(); stopSpeaking(); }, []);
 
-  return { stage, output, messages, lang, error, duration, waveLevel, supported: supported || serverStt, start, stop, send };
+  return { stage, output, messages, lang, error, duration, waveLevel, supported: supported || serverStt, start, stop, send, play };
 }

@@ -50,7 +50,7 @@ export const api = {
   verifyCode: (phone: string, code: string) => request<Partner>("/api/auth/verify", { method: "POST", body: JSON.stringify({ phone, code }) }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   health: () => request<{ serverStt: boolean; demoSignin?: boolean; providers?: Record<string, string> }>("/api/health"),
-  start: (phone = "9000000001") => request<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify({ phone }) }),
+  start: (phone = "9000000001", lang?: Lang) => request<SessionResponse>("/api/session", { method: "POST", body: JSON.stringify({ phone, lang }) }),
   turn: (id: string, input: { text?: string; confidence?: number; language?: string; silence?: boolean }) =>
     request<TurnOutput>(`/api/session/${encodeURIComponent(id)}/turn`, { method: "POST", body: JSON.stringify(input) }),
   audioTurn: async (id: string, audio: Blob) => {

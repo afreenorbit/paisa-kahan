@@ -6,3 +6,5 @@ dist/
 .DS_Store
 coverage/
 *.tsbuildinfo
+video/node_modules/
+video/out/

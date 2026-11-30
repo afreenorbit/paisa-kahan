@@ -126,7 +126,8 @@ api.get("/metrics", requireOwner, (_req, res) => {
 });
 
 api.post("/dev/reset", (_req, res) => {
-  if (process.env.NODE_ENV === "production") return res.status(404).json({ error: "Not found." });
+  // The public demo (DEMO_SIGNIN=on) may restore its fake seed data so every story replays the same way.
+  if (process.env.NODE_ENV === "production" && process.env.DEMO_SIGNIN !== "on") return res.status(404).json({ error: "Not found." });
   seed();
   res.json({ ok: true });
 });
