@@ -3,7 +3,7 @@
 **A voice helpline for money stuck in a failed UPI payment.**
 You paid at the counter, the money left your account, and the shop says *not received*. Say what happened in your own words, in Hindi, Tamil, Kannada or English. In about two minutes you hear where the money is, when it comes back, and one clear instruction: **don't pay again yet.**
 
-**[▶ Try the live demo](https://paisa-kahan.80ysb56q7g32a.ap-south-1.cs.amazonlightsail.com/)** · [How it works](#how-it-works) · [Run it locally](#run-it) · [API](docs/API.md) · [Build plan](BUILDPLAN.md)
+**[▶ Try the live demo](https://paisa-kahan.80ysb56q7g32a.ap-south-1.cs.amazonlightsail.com/)** · [Watch the 2-min video](https://youtu.be/kDrwmk6Aveg) · [How it works](#how-it-works) · [Run it locally](#run-it) · [API](docs/API.md) · [Build plan](BUILDPLAN.md)
 
 ![Paisa Kahan home: "Paid at the counter. Shop says not received?" with the helpline asking which language you speak](docs/screenshots/hero.png)
 
@@ -163,9 +163,9 @@ Create two test payments (₹120 and ₹2,400) in Razorpay test mode and put the
 
 ## Walkthrough video
 
-<a href="video/"><img src="docs/screenshots/video-poster.jpg" alt="Walkthrough video still: Sunita's call answered in Hindi" width="640"></a>
+<a href="https://youtu.be/kDrwmk6Aveg"><img src="docs/screenshots/video-poster.jpg" alt="Walkthrough video still: Sunita's call answered in Hindi" width="640"></a>
 
-A 2:42 walkthrough that follows the four callers through the real UI. It is built in code with [Remotion](https://www.remotion.dev/) from screenshots of the app, with Sarvam voices and captions in each caller's script plus English. To rebuild it, run `cd video && npm install && npx remotion render src/index.ts PaisaKahanStory out/paisa-kahan-story.mp4`.
+**[▶ Watch on YouTube](https://youtu.be/kDrwmk6Aveg)** (2:42). It follows the four callers through the real app, with captions in each caller's script plus English.
 
 ## Repo layout
 
@@ -173,7 +173,6 @@ A 2:42 walkthrough that follows the four callers through the real UI. It is buil
 server/            Express + TypeScript: dialogue engine, providers, routes, scheduler, 53 tests
 web/               React + Vite: caller helpline (mobile first) + shop owner dashboard
 docs/              API contract, setup, integrations, README screenshots
-video/             Remotion project for the walkthrough video (scripts/readme-shots.mjs retakes these screenshots)
 scripts/           Lightsail deploy
 Dockerfile         One image: builds the web app, runs the server
 docker-compose.yml No-keys local run
