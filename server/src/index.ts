@@ -1,5 +1,6 @@
 import express from "express";
 import { existsSync } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, providerModes } from "./config.js";
@@ -40,7 +41,9 @@ if (existsSync(webDist)) {
   app.get(/^\/(?!api|twilio|webhooks|audio).*/, (_req, res) => res.sendFile(join(webDist, "index.html")));
 }
 
-app.listen(config.port, () => {
+// Browsers send every cookie set for "localhost" by other local projects; Node's 16 KB header
+// limit then rejects requests with 431. Allow up to 1 MB of headers.
+createServer({ maxHeaderSize: 1024 * 1024 }, app).listen(config.port, () => {
   console.log(`Paisa Kahan server on http://localhost:${config.port}`);
   console.table(providerModes());
   startScheduler();
